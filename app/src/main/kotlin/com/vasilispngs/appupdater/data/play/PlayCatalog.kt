@@ -5,6 +5,8 @@ import com.aurora.gplayapi.PlayException
 import com.aurora.gplayapi.device.DeviceProfile
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.InstalledApp
+import com.aurora.gplayapi.model.PatchFormat
 import com.aurora.gplayapi.model.Restriction
 import com.aurora.gplayapi.net.HttpEngine
 import com.aurora.gplayapi.session.DefaultPlaySessions
@@ -19,13 +21,23 @@ class PlayCatalog(engine: Lazy<HttpEngine>, device: Lazy<DeviceProfile>) {
 
     suspend fun details(packageName: String): App = request { apps.details(packageName) }
 
-    suspend fun files(packageName: String, versionCode: Long, offerType: Int, certificateHash: String?): List<AppFile> =
+    suspend fun files(
+        packageName: String,
+        versionCode: Long,
+        offerType: Int,
+        certificateHash: String?,
+        installed: InstalledApp? = null
+    ): List<AppFile> =
         request {
             delivery.resolve(
                 packageName = packageName,
                 versionCode = versionCode,
                 offerType = offerType,
-                certificateHash = certificateHash
+                certificateHash = certificateHash,
+                installedVersionCode = installed?.versionCode,
+                patchFormats = listOf(PatchFormat.GZIPPED_BSDIFF),
+                installedDerivedApkId = installed?.derivedApkId,
+                installedFrostingId = installed?.frostingId
             )
         }
 

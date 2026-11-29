@@ -1,8 +1,11 @@
 package com.vasilispngs.appupdater.data.installer
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.aurora.gplayapi.android.InstalledPatchBase
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.PatchFormat
 import com.vasilispngs.appupdater.data.api.SharedHttpClient
 import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
@@ -16,13 +19,16 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.Response
 import java.io.BufferedInputStream
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
 class PlayInstaller(
-    context: Context,
+    private val context: Context,
     private val catalog: PlayCatalog,
     private val packageInstaller: PackageInstallerManager,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -40,7 +46,15 @@ class PlayInstaller(
             onProgress(null)
             val details = catalog.details(packageName)
             val certificate = packageManager.playCertificateHash(packageName)
-            val app = catalog.files(packageName, versionCode, details.offerType, certificate).apks()
+            val installed = try {
+                InstalledPatchBase.installedApp(context, packageName)
+            } catch (_: IOException) {
+                null
+            }
+            val app = catalog.files(packageName, versionCode, details.offerType, certificate, installed).apks()
+            val bases = applicationInfo(packageName)?.let { info ->
+                app.mapNotNull { apk -> info.fileFor(apk)?.let(apk::patchBase)?.let { apk to it } }.toMap()
+            }.orEmpty()
             val libraries = details.dependencies.dependentLibraries
                 .mapNotNull { library ->
                     val sameVersion = library.versionCode == details.versionCode
@@ -55,10 +69,10 @@ class PlayInstaller(
                 }
 
             val apks = app + libraries.flatten()
-            onSize(apks.sumOf { if (it.compressedUrl.isEmpty()) it.size else it.compressedSize })
+            onSize(apks.sumOf { it.downloadSize(patched = it in bases) })
             val progress = Progress(apks.sumOf { it.size }.coerceAtLeast(1), onProgress)
             libraries.forEach { files -> val _ = packageInstaller.install(sources(files, progress)).getOrThrow() }
-            val _ = packageInstaller.install(sources(app, progress), preapproved, packageName = packageName).getOrThrow()
+            val _ = packageInstaller.install(sources(app, progress, bases), preapproved, packageName = packageName).getOrThrow()
             Result.success(Unit)
         } catch (exception: CancellationException) {
             preapproved?.let(packageInstaller::abandon)
@@ -69,15 +83,25 @@ class PlayInstaller(
         }
     }
 
-    private fun sources(apks: List<AppFile>, progress: Progress): List<ApkSource> {
+    private fun sources(apks: List<AppFile>, progress: Progress, bases: Map<AppFile, File> = emptyMap()): List<ApkSource> {
         val batch = progress.batch(apks.size)
         return apks.mapIndexed { index, apk ->
             ApkSource(apk.name, apk.size) {
                 if (index == 0) batch.reset()
-                apk.verified(apk.download()) { batch.advance(index, it) }
+                apk.verified(bases[apk]?.let { apk.downloadPatched(it) } ?: apk.download()) { batch.advance(index, it) }
             }
         }
     }
+
+    private fun AppFile.downloadPatched(base: File): InputStream? = runCatching {
+        val response = fetch(checkNotNull(patch).url, identity = true)
+        if (response.isSuccessful) {
+            response.body.byteStream().gunzipped()?.rebuild(base)
+        } else {
+            response.close()
+            null
+        }
+    }.getOrNull()
 
     private fun AppFile.download(): InputStream {
         if (compressedUrl.isNotEmpty()) {
@@ -104,12 +128,24 @@ class PlayInstaller(
             Request.Builder().url(url).apply { if (identity) header("Accept-Encoding", "identity") }.build()
         ).execute()
 
+    private fun applicationInfo(packageName: String): ApplicationInfo? = try {
+        packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    private fun ApplicationInfo.fileFor(apk: AppFile): File? = when (apk.type) {
+        AppFile.Type.BASE -> File(sourceDir)
+        else -> splitNames?.indexOf(apk.name.removeSuffix(APK_SUFFIX))?.let { splitSourceDirs?.getOrNull(it) }?.let(::File)
+    }
+
     private fun isSharedLibraryInstalled(packageName: String, versionCode: Long): Boolean =
         packageManager.getSharedLibraries(PackageManager.PackageInfoFlags.of(0))
             .any { it.name == packageName && it.longVersion == versionCode }
 
     private companion object {
         const val LIBRARY_OFFER_TYPE = 0
+        const val APK_SUFFIX = ".apk"
     }
 }
 
@@ -149,6 +185,30 @@ internal class Progress(private val totalBytes: Long, private val onProgress: (F
     private companion object {
         const val PERCENT = 100
     }
+}
+
+internal fun AppFile.patchBase(installed: File): File? {
+    val patch = patch?.takeIf { it.format == PatchFormat.GZIPPED_BSDIFF.value && it.url.isNotEmpty() } ?: return null
+    val (algorithm, expected) = if (patch.baseSha256.isNotEmpty()) "SHA-256" to patch.baseSha256 else "SHA-1" to patch.baseSha1
+    if (expected.isEmpty()) return null
+    val actual = try {
+        installed.digest(algorithm)
+    } catch (_: IOException) {
+        return null
+    }
+    return installed.takeIf { actual.equals(expected, ignoreCase = true) }
+}
+
+private fun File.digest(algorithm: String): String {
+    val digest = MessageDigest.getInstance(algorithm)
+    DigestInputStream(inputStream(), digest).use { val _ = it.transferTo(OutputStream.nullOutputStream()) }
+    return digest.digest().toHexString()
+}
+
+private fun AppFile.downloadSize(patched: Boolean): Long = when {
+    patched -> checkNotNull(patch).maxSize
+    compressedUrl.isEmpty() -> size
+    else -> compressedSize
 }
 
 internal fun List<AppFile>.apks(): List<AppFile> {
