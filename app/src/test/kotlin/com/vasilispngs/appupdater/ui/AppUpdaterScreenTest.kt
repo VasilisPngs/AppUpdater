@@ -355,8 +355,9 @@ class AppUpdaterScreenTest {
         show(loaded())
 
         compose.onNodeWithText(string(R.string.settings)).performClick()
-        compose.onNodeWithText(string(R.string.self_update_downloading, 42)).assertIsDisplayed()
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(DOWNLOADED, 0f..1f))).assertIsDisplayed()
+        val label = compose.onNodeWithText(string(R.string.self_update_downloading, 42), useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val progress = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(DOWNLOADED, 0f..1f)), useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertEquals(8.dp, (progress.top + progress.bottom) / 2 - 5.dp - label.bottom)
         val enabled = compose.onNodeWithText(string(R.string.theme)).captureToImage().asAndroidBitmap()
         val disabled = compose.onNodeWithText(string(R.string.self_update_available)).captureToImage().asAndroidBitmap()
         assertEquals(enabled[enabled.width / 2, 2], disabled[disabled.width / 2, 2])
@@ -536,6 +537,30 @@ class AppUpdaterScreenTest {
         button.requestFocus()
 
         assertEquals(contentTop, button.getBoundsInRoot().top)
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-television")
+    fun `focuses the first update once updates load on television`() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        try {
+            show(loaded(entry("Alpha"), entry("Beta")), keyboard = true)
+
+            compose.onAllNodesWithContentDescription(string(R.string.source_apkmirror))[0].assertIsFocused()
+        } finally {
+            InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `centers the empty state vertically inside the content area`() {
+        show(loaded())
+
+        val title = text(string(R.string.all_up_to_date))
+        val screenHeight = compose.onRoot().getBoundsInRoot().bottom
+        assertTrue(title.top > screenHeight / 3)
+        assertTrue(title.bottom < screenHeight * 2 / 3)
     }
 
     @Test

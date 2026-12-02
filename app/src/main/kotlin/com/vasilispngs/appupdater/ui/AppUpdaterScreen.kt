@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
 import androidx.compose.foundation.layout.only
@@ -163,6 +164,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
@@ -361,14 +363,17 @@ internal fun AppUpdaterScreen(
     val coroutineScope = rememberCoroutineScope()
     var themeDialog by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        if (inputModeManager.inputMode == InputMode.Keyboard) navigationFocus.requestFocus()
-    }
-
     val updates = remember(uiState.installedApps, uiState.updates) {
         val installedByPackage = uiState.installedApps.associateBy(InstalledApp::packageName)
         uiState.updates.mapNotNull { update ->
             installedByPackage[update.packageName]?.let { it to update }
+        }
+    }
+
+    LaunchedEffect(uiState.loaded) {
+        if (uiState.loaded && current == Screen.Updates && inputModeManager.inputMode == InputMode.Keyboard) {
+            val target = if (updates.isNotEmpty() || uiState.problems.isNotEmpty()) updatesFocus else navigationFocus
+            target.requestFocus()
         }
     }
 
@@ -477,7 +482,7 @@ internal fun AppUpdaterScreen(
                 Scaffold(
                     topBar = {
                         TopAppBar(
-                            title = { Text(text = stringResource(TopLevelItems.getValue(screen).labelRes)) },
+                            title = { Text(text = stringResource(TopLevelItems.getValue(screen).labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             actions = {
                                 if (screen == Screen.Updates) {
                                     val toUpdates = Modifier.focusProperties { down = updatesFocus }
@@ -495,7 +500,7 @@ internal fun AppUpdaterScreen(
                                     )
                                 }
                             },
-                            windowInsets = TopAppBarDefaults.windowInsets.add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                            windowInsets = TopAppBarDefaults.windowInsets.add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
                             contentPadding = PaddingValues(horizontal = sideMargin - CompactMargin),
                             scrollBehavior = scrollBehavior
                         )
@@ -510,6 +515,7 @@ internal fun AppUpdaterScreen(
                         end = padding.calculateEndPadding(layoutDirection) + sideMargin,
                         bottom = padding.calculateBottomPadding() + margin
                     )
+                    val emptyMinHeight = (maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
                     val platformScroll = LocalBringIntoViewSpec.current
                     val focusScroll = remember(platformScroll, density) { FocusScroll(platformScroll, density) }
                     SideEffect { focusScroll.padding = contentPadding }
@@ -523,6 +529,7 @@ internal fun AppUpdaterScreen(
                                 focus = updatesFocus,
                                 exitFocus = navigationFocus,
                                 contentPadding = contentPadding,
+                                emptyMinHeight = emptyMinHeight,
                                 loaded = uiState.loaded,
                                 loading = uiState.scanning && !uiState.loaded,
                                 refreshing = uiState.scanning && uiState.loaded,
@@ -581,6 +588,7 @@ private fun UpdatesView(
     focus: FocusRequester,
     exitFocus: FocusRequester,
     contentPadding: PaddingValues,
+    emptyMinHeight: Dp,
     loaded: Boolean,
     loading: Boolean,
     refreshing: Boolean,
@@ -654,7 +662,14 @@ private fun UpdatesView(
                     SegmentedListItem(
                         shapes = ListItemDefaults.segmentedShapes(0, updateStart + rows.size),
                         colors = listItemColors(),
-                        modifier = Modifier.animateItem(fade, placement, fade)
+                        modifier = Modifier.animateItem(fade, placement, fade),
+                        leadingContent = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_warning),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     ) {
                         Text(
                             text = notice,
@@ -670,7 +685,13 @@ private fun UpdatesView(
                     shapes = ListItemDefaults.segmentedShapes(installStart + index, updateStart + rows.size),
                     colors = listItemColors(),
                     modifier = Modifier.animateItem(fade, placement, fade),
-                    supportingContent = { LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+                    supportingContent = {
+                        LinearWavyProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = SmallSpacing)
+                        )
+                    }
                 ) {
                     Text(text = state.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -678,19 +699,22 @@ private fun UpdatesView(
 
             if (updates.isEmpty() && loaded) {
                 item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
+                    val emptyModifier = Modifier
+                        .then(if (installList.isEmpty()) Modifier.heightIn(min = emptyMinHeight) else Modifier)
+                        .animateItem(fade, placement, fade)
                     if (notice == null) {
                         EmptyState(
                             symbol = R.drawable.ic_up_to_date,
                             title = stringResource(R.string.all_up_to_date),
                             message = stringResource(R.string.all_up_to_date_note),
-                            modifier = Modifier.animateItem(fade, placement, fade)
+                            modifier = emptyModifier
                         )
                     } else {
                         EmptyState(
                             symbol = R.drawable.ic_warning,
                             title = stringResource(R.string.check_failed),
                             message = notice,
-                            modifier = Modifier.animateItem(fade, placement, fade)
+                            modifier = emptyModifier
                         ) {
                             FilledTonalButton(
                                 onClick = onRefresh,
@@ -796,7 +820,7 @@ private fun SettingsView(
                 onClick = onTheme,
                 shapes = ListItemDefaults.segmentedShapes(0, 1),
                 colors = listItemColors(),
-                modifier = reveal.modifier,
+                modifier = if (selfUpdate == SelfUpdate.Idle) reveal.modifier else Modifier,
                 supportingContent = { Text(text = stringResource(themeMode.labelRes)) }
             ) {
                 Text(text = stringResource(R.string.theme))
@@ -829,14 +853,14 @@ private fun AppUpdateItem(status: SelfUpdate, onUpdate: () -> Unit, modifier: Mo
     val headline = @Composable { Text(text = stringResource(R.string.self_update_available)) }
     val supporting = @Composable {
         when (status) {
-            is SelfUpdate.Downloading -> Column {
+            is SelfUpdate.Downloading -> Column(verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
                 Text(
                     text = stringResource(R.string.self_update_downloading, (status.progress * 100).roundToInt()),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES)
                 )
                 LinearWavyProgressIndicator(progress = { status.progress }, modifier = Modifier.fillMaxWidth())
             }
-            SelfUpdate.Installing -> Column {
+            SelfUpdate.Installing -> Column(verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
                 Text(text = stringResource(R.string.self_update_installing))
                 LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -1111,7 +1135,7 @@ private fun EmptyState(
             .fillMaxWidth()
             .padding(horizontal = ContentMargin, vertical = EmptyPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(SmallSpacing)
+        verticalArrangement = Arrangement.spacedBy(SmallSpacing, Alignment.CenterVertically)
     ) {
         Icon(
             painter = painterResource(symbol),
