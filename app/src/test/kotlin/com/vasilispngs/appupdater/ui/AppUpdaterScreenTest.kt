@@ -80,6 +80,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowWindowManagerGlobal
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.text.NumberFormat
 
 @RunWith(RobolectricTestRunner::class)
@@ -274,7 +277,7 @@ class AppUpdaterScreenTest {
         val attributes = (dialog.parent as DialogWindowProvider).window.attributes
         val blur = context.getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled
         assertTrue(attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND != 0)
-        assertEquals(with(Density(context)) { 10.dp.roundToPx() }, attributes.blurBehindRadius)
+        assertEquals(with(Density(context)) { 15.dp.roundToPx() }, attributes.blurBehindRadius)
         assertEquals(if (blur) 0.2f else Color.Black.copy(alpha = 0.32f).alpha, attributes.dimAmount, 0f)
     }
 
@@ -288,6 +291,24 @@ class AppUpdaterScreenTest {
         compose.onNodeWithText(string(R.string.theme_dark)).performClick()
 
         assertEquals(listOf(ThemeMode.Dark), themes)
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-television")
+    fun `focuses the active theme option in the dialog on television`() {
+        setTouchMode(false)
+        try {
+            show(loaded(), keyboard = true)
+
+            compose.onNode(tab(R.string.settings)).requestFocus()
+            compose.onNode(tab(R.string.settings)).performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText(string(R.string.theme)).requestFocus()
+            compose.onNodeWithText(string(R.string.theme)).performKeyInput { pressKey(Key.DirectionCenter) }
+
+            compose.onNode(hasText(string(R.string.theme_system)) and hasAnyAncestor(isDialog())).assertIsFocused()
+        } finally {
+            setTouchMode(true)
+        }
     }
 
     @Test
@@ -649,6 +670,14 @@ class AppUpdaterScreenTest {
             apkMirrorUrl = if (apkMirror) "https://www.apkmirror.com/apk/$packageName/" else null,
             playAvailable = play,
             playUpdate = if (play) PlayVersion(latest, LATEST_CODE) else null
+        )
+    }
+
+    private fun setTouchMode(inTouchMode: Boolean) {
+        ReflectionHelpers.callStaticMethod<Unit>(
+            ShadowWindowManagerGlobal::class.java,
+            "setInTouchMode",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, inTouchMode)
         )
     }
 

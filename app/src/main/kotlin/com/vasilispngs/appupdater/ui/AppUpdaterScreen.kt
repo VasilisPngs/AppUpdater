@@ -64,8 +64,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
@@ -218,7 +220,7 @@ private val PredictiveBackExitFade = Easing { (PredictiveBackEasing.transform(it
 private val PredictiveBackEnterFade = Easing {
     ((PredictiveBackEasing.transform(it) - PREDICTIVE_BACK_FADE_THRESHOLD) / (1f - PREDICTIVE_BACK_FADE_THRESHOLD)).coerceAtLeast(0f)
 }
-private val DialogBlurRadius = 10.dp
+private val DialogBlurRadius = 15.dp
 private const val BLURRED_SCRIM_ALPHA = 0.2f
 private const val NOTICE_KEY = "notice"
 private const val EMPTY_KEY = "empty"
@@ -459,7 +461,10 @@ internal fun AppUpdaterScreen(
         navigationItemVerticalArrangement = Arrangement.Center
     ) {
         val content: @Composable (Screen) -> Unit = { screen ->
-            val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(if (screen == Screen.Updates) updatesBarState else settingsBarState)
+            val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(
+                scrollableState = if (screen == Screen.Updates) updatesListState else settingsListState,
+                state = if (screen == Screen.Updates) updatesBarState else settingsBarState
+            )
             val listColumns = if (screen == Screen.Updates) columns else 1
             val listWidth = MaxListWidth * listColumns + ListItemDefaults.SegmentedGap * (listColumns - 1)
             val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
@@ -878,7 +883,9 @@ private fun BarAction(
 }
 
 @Composable
-private fun listItemColors() = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+private fun listItemColors() = MaterialTheme.colorScheme.surfaceContainer.let { container ->
+    ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container)
+}
 
 @Composable
 private fun SectionHeader(text: String) {
@@ -1134,23 +1141,25 @@ private fun ThemeDialog(
     onDismiss: () -> Unit,
     onSelect: (ThemeMode) -> Unit
 ) {
-    val inputModeManager = LocalInputModeManager.current
+    val parentInput = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        if (inputModeManager.inputMode == InputMode.Keyboard) focus.requestFocus()
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
+            val dialogInput = LocalInputModeManager.current
             TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(R.string.cancel))
+            }
+            LaunchedEffect(Unit) {
+                if (parentInput.inputMode == InputMode.Keyboard || dialogInput.inputMode == InputMode.Keyboard) {
+                    focus.requestFocus()
+                }
             }
         },
         title = { Text(text = stringResource(R.string.theme)) },
         text = {
-            Column(modifier = Modifier.selectableGroup()) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                 ThemeMode.entries.forEach { mode ->
                     val selected = mode == current
                     Row(
