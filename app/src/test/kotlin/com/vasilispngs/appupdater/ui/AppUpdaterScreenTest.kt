@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.get
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.window.core.layout.WindowSizeClass
 import com.vasilispngs.appupdater.R
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
@@ -80,9 +81,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowWindowManagerGlobal
-import org.robolectric.util.ReflectionHelpers
-import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.text.NumberFormat
 
 @RunWith(RobolectricTestRunner::class)
@@ -296,7 +294,7 @@ class AppUpdaterScreenTest {
     @Test
     @Config(qualifiers = "w960dp-h540dp-television")
     fun `focuses the active theme option in the dialog on television`() {
-        setTouchMode(false)
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         try {
             show(loaded(), keyboard = true)
 
@@ -307,7 +305,7 @@ class AppUpdaterScreenTest {
 
             compose.onNode(hasText(string(R.string.theme_system)) and hasAnyAncestor(isDialog())).assertIsFocused()
         } finally {
-            setTouchMode(true)
+            InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         }
     }
 
@@ -359,6 +357,9 @@ class AppUpdaterScreenTest {
         compose.onNodeWithText(string(R.string.settings)).performClick()
         compose.onNodeWithText(string(R.string.self_update_downloading, 42)).assertIsDisplayed()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(DOWNLOADED, 0f..1f))).assertIsDisplayed()
+        val enabled = compose.onNodeWithText(string(R.string.theme)).captureToImage().asAndroidBitmap()
+        val disabled = compose.onNodeWithText(string(R.string.self_update_available)).captureToImage().asAndroidBitmap()
+        assertEquals(enabled[enabled.width / 2, 2], disabled[disabled.width / 2, 2])
         compose.onNodeWithText(string(R.string.self_update_available)).performClick()
 
         assertEquals(0, appUpdates)
@@ -670,14 +671,6 @@ class AppUpdaterScreenTest {
             apkMirrorUrl = if (apkMirror) "https://www.apkmirror.com/apk/$packageName/" else null,
             playAvailable = play,
             playUpdate = if (play) PlayVersion(latest, LATEST_CODE) else null
-        )
-    }
-
-    private fun setTouchMode(inTouchMode: Boolean) {
-        ReflectionHelpers.callStaticMethod<Unit>(
-            ShadowWindowManagerGlobal::class.java,
-            "setInTouchMode",
-            ClassParameter.from(Boolean::class.javaPrimitiveType, inTouchMode)
         )
     }
 
