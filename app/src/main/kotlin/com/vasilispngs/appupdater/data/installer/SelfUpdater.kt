@@ -90,17 +90,22 @@ class SelfUpdater(
                             sha256(input) { buffer, read ->
                                 output.write(buffer, 0, read)
                                 copied += read
-                                state.value = SelfUpdate.Downloading(copied.toFloat() / total)
+                                val progress = if (total > 0L) (copied.toFloat() / total).coerceIn(0f, 1f) else 0f
+                                state.value = SelfUpdate.Downloading(progress)
                             }
                         }
                     }
                 } == release.digest
             }
         } catch (exception: IOException) {
+            apk.delete()
             state.value = SelfUpdate.Failed(exception.errorCode())
             return false
         }
-        if (!downloaded) state.value = SelfUpdate.Failed(null)
+        if (!downloaded) {
+            apk.delete()
+            state.value = SelfUpdate.Failed(null)
+        }
         return downloaded
     }
 

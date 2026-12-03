@@ -36,14 +36,17 @@ class PlayUpdateService : JobService() {
         setNotification(params, params.jobId, progress(update, null), JOB_END_NOTIFICATION_POLICY_REMOVE)
         val onProgress = rateLimited { setNotification(params, params.jobId, progress(update, it), JOB_END_NOTIFICATION_POLICY_REMOVE) }
         running[params.jobId] = scope.launch {
-            val event = (application as AppUpdaterApplication).container.installs.runPlayUpdate(
-                update,
-                onSize = { updateEstimatedNetworkBytes(params, it, 0) },
-                onProgress = onProgress
-            )
-            event?.let { notifications.notify(update.packageName, RESULT_ID, result(update, it)) }
-            running.remove(params.jobId)
-            jobFinished(params, false)
+            try {
+                val event = (application as AppUpdaterApplication).container.installs.runPlayUpdate(
+                    update,
+                    onSize = { updateEstimatedNetworkBytes(params, it, 0) },
+                    onProgress = onProgress
+                )
+                event?.let { notifications.notify(update.packageName, RESULT_ID, result(update, it)) }
+                jobFinished(params, false)
+            } finally {
+                running.remove(params.jobId)
+            }
         }
         return true
     }
