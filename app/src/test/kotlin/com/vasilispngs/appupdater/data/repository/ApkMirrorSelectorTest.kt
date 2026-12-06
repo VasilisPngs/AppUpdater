@@ -214,6 +214,13 @@ class ApkMirrorSelectorTest {
     }
 
     @Test
+    fun `rejects a build without signatures when the installed app has signing keys`() {
+        val release = release("2.0", apk(200, "app-2-0"))
+
+        assertNull(select(release, installed("1.9", 190, sha256s = setOf(INSTALLED_KEY))))
+    }
+
+    @Test
     fun `prefers the build for the device density`() {
         val release = release(
             "2.0",

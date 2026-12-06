@@ -137,6 +137,7 @@ internal class ApkMirrorSelector(
             apk.signatureSha256s.any { it in installed.signatureSha256s }
         apk.signatureSha1s.isNotEmpty() && installed.signatureSha1s.isNotEmpty() ->
             apk.signatureSha1s.any { it in installed.signatureSha1s }
+        installed.signatureSha256s.isNotEmpty() || installed.signatureSha1s.isNotEmpty() -> false
         else -> true
     }
 

@@ -1,5 +1,6 @@
 package com.vasilispngs.appupdater.data.installer
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.DisplayMetrics
+import androidx.core.net.toFile
 import com.vasilispngs.appupdater.data.appLabel
 import com.vasilispngs.appupdater.data.errorCode
 import com.vasilispngs.appupdater.data.model.Failure
@@ -36,10 +38,11 @@ class BundleInstaller(
     suspend fun install(uri: Uri, isSuggested: (suspend (String, Long) -> Boolean)?, onState: (InstallState) -> Unit) {
         withContext(ioDispatcher) {
             val label = displayName(uri)
-            val archive = File(cache, "$ARCHIVE_PREFIX${System.nanoTime()}")
+            var temporary: File? = null
             try {
                 onState(InstallState.Installing(label))
-                copyToCache(uri, archive)
+                val (archive, isTemporary) = resolveArchive(uri)
+                if (isTemporary) temporary = archive
 
                 val packageName = ZipFile(archive).use { zip ->
                     val apkEntries = apkEntries(zip)
@@ -57,9 +60,25 @@ class BundleInstaller(
             } catch (exception: Exception) {
                 onState(InstallState.Error(label, Failure.NotInstalled, exception.errorCode()))
             } finally {
-                archive.delete()
+                temporary?.delete()
             }
         }
+    }
+
+    internal fun resolveArchive(uri: Uri): Pair<File, Boolean> {
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            val direct = runCatching { uri.toFile() }.getOrNull()?.takeIf(File::isFile)
+                ?: throw FailureException(Failure.BadFile)
+            return direct to false
+        }
+        val archive = File(cache, "$ARCHIVE_PREFIX${System.nanoTime()}")
+        try {
+            copyToCache(uri, archive)
+        } catch (exception: Throwable) {
+            archive.delete()
+            throw exception
+        }
+        return archive to true
     }
 
     private fun apkEntries(zip: ZipFile): List<ZipEntry> = zip.entries()

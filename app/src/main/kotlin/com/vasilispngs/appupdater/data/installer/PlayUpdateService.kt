@@ -103,6 +103,8 @@ class PlayUpdateService : JobService() {
 
     companion object {
         private const val RESULT_ID = 1
+        private const val JOB_ID_BASE = 1_000
+        private const val JOB_ID_SPAN = 1_000_000_000
         private const val PERCENT = 100
         private const val PACKAGE_NAME = "package_name"
         private const val APP_NAME = "app_name"
@@ -117,6 +119,9 @@ class PlayUpdateService : JobService() {
             JobParameters.STOP_REASON_SYSTEM_PROCESSING
         )
 
+        internal fun jobId(packageName: String): Int =
+            JOB_ID_BASE + ((packageName.hashCode() and Int.MAX_VALUE) % JOB_ID_SPAN)
+
         internal fun rateLimited(post: (Float?) -> Unit): (Float?) -> Unit {
             var posted = SystemClock.elapsedRealtime()
             return { progress ->
@@ -130,7 +135,7 @@ class PlayUpdateService : JobService() {
 
         internal fun schedule(context: Context, update: PlayUpdate): Boolean =
             context.getSystemService(JobScheduler::class.java).schedule(
-                JobInfo.Builder(update.packageName.hashCode(), ComponentName(context, PlayUpdateService::class.java))
+                JobInfo.Builder(jobId(update.packageName), ComponentName(context, PlayUpdateService::class.java))
                     .setUserInitiated(true)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setExtras(update.toExtras())

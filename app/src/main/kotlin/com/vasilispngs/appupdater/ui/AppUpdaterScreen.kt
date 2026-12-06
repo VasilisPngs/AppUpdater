@@ -44,8 +44,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -57,12 +55,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -221,8 +217,6 @@ private val EmptyPadding = 48.dp
 private val EmptyIconSize = 48.dp
 private val AppIconSize = 40.dp
 private val InstallingIconSize = 28.dp
-private val TvOverscanHorizontal = 48.dp
-private val TvOverscanVertical = 27.dp
 private const val TABULAR_FIGURES = "tnum"
 private const val PLAY_STORE_PACKAGE = "com.android.vending"
 private const val PLAY_LISTING_URL = "https://play.google.com/store/apps/details?id="
@@ -268,7 +262,7 @@ private val TopLevelItems = mapOf(
 )
 
 @get:StringRes
-private val ThemeMode.labelRes: Int
+internal val ThemeMode.labelRes: Int
     get() = when (this) {
         ThemeMode.System -> R.string.theme_system
         ThemeMode.Light -> R.string.theme_light
@@ -523,13 +517,6 @@ internal fun AppUpdaterScreen(
     SideEffect(window, navigationBarScrim) { window?.isNavigationBarContrastEnforced = navigationBarScrim }
     val updatesAvailable = pluralStringResource(R.plurals.updates_available, updates.size, updates.size)
 
-    val television = isTelevision()
-    val overscan = if (television) {
-        WindowInsets(TvOverscanHorizontal, TvOverscanVertical, TvOverscanHorizontal, TvOverscanVertical)
-    } else {
-        WindowInsets(0)
-    }
-
     NavigationSuiteScaffold(
         navigationItems = {
             TopLevelItems.forEach { (screen, item) ->
@@ -580,7 +567,7 @@ internal fun AppUpdaterScreen(
                 )
             }
         },
-        modifier = modifier.windowInsetsPadding(overscan.only(WindowInsetsSides.Start)),
+        modifier = modifier,
         navigationSuiteType = navigationSuiteType,
         navigationItemVerticalArrangement = Arrangement.Center
     ) {
@@ -599,7 +586,7 @@ internal fun AppUpdaterScreen(
             )
             val listColumns = if (screen == Screen.Updates) columns else 1
             val listWidth = MaxListWidth * listColumns + ListItemDefaults.SegmentedGap * (listColumns - 1)
-            val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
+            val contentInsets = ScaffoldDefaults.contentWindowInsets
             var consumedInsets by remember { mutableStateOf(WindowInsets(0)) }
             var snackbarHeight by remember { mutableIntStateOf(0) }
             BoxWithConstraints(modifier = Modifier.onConsumedWindowInsetsChanged { consumedInsets = it }) {
@@ -666,7 +653,6 @@ internal fun AppUpdaterScreen(
                                     Screen.Settings -> Unit
                                 }
                             },
-                            windowInsets = TopAppBarDefaults.windowInsets.add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
                             contentPadding = PaddingValues(horizontal = sideMargin - CompactMargin),
                             scrollBehavior = scrollBehavior
                         )
@@ -1168,32 +1154,20 @@ private fun AllFilesItem(onClick: (() -> Unit)?, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun isTelevision(): Boolean {
-    val context = LocalContext.current
-    return remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
-}
-
-@Composable
 private fun BarAction(
     @DrawableRes icon: Int,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val button = @Composable {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(text = label) } },
+        state = rememberTooltipState()
+    ) {
         IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier) {
             Icon(painter = painterResource(icon), contentDescription = label)
         }
-    }
-    if (isTelevision()) {
-        button()
-    } else {
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(text = label) } },
-            state = rememberTooltipState(),
-            content = button
-        )
     }
 }
 
@@ -1595,16 +1569,16 @@ private fun ErrorCode.text(resources: Resources): String = when (this) {
     is ErrorCode.Named -> name
 }
 
-private fun displayVersion(name: String, numberFormat: String): String {
+internal fun displayVersion(name: String, numberFormat: String): String {
     val version = if (name.length > 1 && name[0].lowercaseChar() == 'v' && name[1].isDigit()) name.substring(1) else name
     return if (version.firstOrNull()?.isDigit() == true) numberFormat.format(version) else version
 }
 
-private fun askForNotifications(context: Context, activity: Activity?): Boolean =
+internal fun askForNotifications(context: Context, activity: Activity?): Boolean =
     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
         activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false
 
-private fun openUrl(context: Context, url: String, packageName: String? = null): Boolean = try {
+internal fun openUrl(context: Context, url: String, packageName: String? = null): Boolean = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(packageName))
     true
 } catch (_: ActivityNotFoundException) {

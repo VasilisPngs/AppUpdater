@@ -6,10 +6,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.provider.Settings
 import com.vasilispngs.appupdater.R
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -26,6 +31,17 @@ class PackageFiles(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    val storageChanges: Flow<Unit> = callbackFlow {
+        val storage = context.getSystemService(StorageManager::class.java)
+        val callback = object : StorageManager.StorageVolumeCallback() {
+            override fun onStateChanged(volume: StorageVolume) {
+                val _ = trySend(Unit)
+            }
+        }
+        storage.registerStorageVolumeCallback(context.mainExecutor, callback)
+        awaitClose { storage.unregisterStorageVolumeCallback(callback) }
+    }.conflate()
+
     suspend fun list(): List<PackageFile> = withContext(ioDispatcher) {
         val found = mutableListOf<PackageFile>()
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)

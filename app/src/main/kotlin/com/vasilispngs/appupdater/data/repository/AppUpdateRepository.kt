@@ -266,12 +266,7 @@ class AppUpdateRepository(
             runCatching { Base64.getUrlDecoder().decode(set.certificateHash).toHexString() }.getOrNull() in installed.historySha1s
         }
 
-    private fun playDate(value: String): Long? = runCatching {
-        LocalDate.parse(value.trim(), DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.getDefault()))
-            .atStartOfDay(ZoneOffset.UTC)
-            .toInstant()
-            .toEpochMilli()
-    }.getOrNull()
+    private fun playDate(value: String): Long? = parsePlayDate(value)
 
     private fun PackageInfo.toInstalledApp(televisionLaunchers: Set<String>): InstalledApp? {
         val appInfo = applicationInfo ?: return null
@@ -315,4 +310,30 @@ class AppUpdateRepository(
     private class PlayConfirmation(val apps: Map<String, App>, val dates: Map<String, Long>, val unconfirmed: Map<String, Throwable>)
 
     private class PlayDelivery(val updates: List<AppUpdateInfo>, val unchecked: Map<String, Throwable>)
+}
+
+private val TRAILING_ABBREV_DOT = Regex("(\\p{L})\\.(?=\\s|,)")
+private val PLAY_DATE_PATTERNS = listOf("MMM d, uuuu", "d MMM uuuu", "MMMM d, uuuu", "d MMMM uuuu", "d LLL uuuu", "LLL d, uuuu")
+
+internal fun parsePlayDate(value: String, locale: Locale = Locale.getDefault()): Long? {
+    val normalized = value.trim().replace('\u00A0', ' ').replace('\u202F', ' ')
+    if (normalized.isEmpty()) return null
+    val undotted = normalized.replace(TRAILING_ABBREV_DOT, "$1")
+    val candidates = if (undotted == normalized) listOf(normalized) else listOf(normalized, undotted)
+    val locales = if (locale == Locale.US) listOf(Locale.US) else listOf(locale, Locale.US)
+    val formatters = buildList {
+        locales.forEach { current ->
+            add(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(current))
+            add(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(current))
+            add(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(current))
+            PLAY_DATE_PATTERNS.forEach { pattern -> add(DateTimeFormatter.ofPattern(pattern, current)) }
+        }
+    }
+    for (text in candidates) {
+        for (formatter in formatters) {
+            val parsed = runCatching { LocalDate.parse(text, formatter) }.getOrNull()
+            if (parsed != null) return parsed.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+    }
+    return null
 }
