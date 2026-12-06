@@ -9,6 +9,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.vasilispngs.appupdater.AppUpdaterApplication
 import com.vasilispngs.appupdater.data.installer.InstallRepository
+import com.vasilispngs.appupdater.data.installer.PackageFile
+import com.vasilispngs.appupdater.data.installer.PackageFiles
 import com.vasilispngs.appupdater.data.installer.SelfUpdater
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
 import com.vasilispngs.appupdater.data.model.InstallEvent
@@ -25,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -54,13 +57,16 @@ class AppUpdaterViewModel(
     private val repository: AppUpdateRepository,
     private val installs: InstallRepository,
     private val preferences: AppPreferences,
-    private val selfUpdater: SelfUpdater
+    private val selfUpdater: SelfUpdater,
+    private val packageFiles: PackageFiles
 ) : ViewModel() {
     private val state = MutableStateFlow(AppUpdaterUiState())
+    private val availablePackages = MutableStateFlow<List<PackageFile>?>(null)
     private val installedAppsLock = Mutex()
     private var started = false
     private var nextMessageId = 0L
     private var scanJob: Job? = null
+    private var packagesJob: Job? = null
 
     val uiState: StateFlow<AppUpdaterUiState> =
         combine(state, installs.bundles, installs.play, installs.confirmation) { state, bundles, play, confirmation ->
@@ -70,6 +76,8 @@ class AppUpdaterViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AppUpdaterUiState())
 
     val selfUpdate: StateFlow<SelfUpdate> = selfUpdater.status
+
+    val packages: StateFlow<List<PackageFile>?> = availablePackages.asStateFlow()
 
     val themeMode: StateFlow<ThemeMode?> = preferences.themeMode
         .onStart { preferences.restoreThemeMode() }
@@ -107,6 +115,14 @@ class AppUpdaterViewModel(
 
     fun refresh() {
         if (!state.value.scanning) scanForUpdates()
+    }
+
+    fun loadPackages() {
+        packagesJob?.cancel()
+        packagesJob = viewModelScope.launch {
+            availablePackages.value = null
+            availablePackages.value = packageFiles.list()
+        }
     }
 
     private fun scanForUpdates() {
@@ -194,7 +210,7 @@ class AppUpdaterViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val container = (this[APPLICATION_KEY] as AppUpdaterApplication).container
-                AppUpdaterViewModel(container.updates, container.installs, container.preferences, container.selfUpdater)
+                AppUpdaterViewModel(container.updates, container.installs, container.preferences, container.selfUpdater, container.packages)
             }
         }
     }

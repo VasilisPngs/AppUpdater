@@ -9,11 +9,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
+import androidx.core.net.toUri
 import com.vasilispngs.appupdater.R
+import com.vasilispngs.appupdater.data.installer.PackageFile
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
 import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
@@ -82,6 +85,29 @@ class AccessibilityTest {
         checkLightAndDark()
     }
 
+    @Test
+    fun packages() {
+        show(
+            loaded(),
+            SelfUpdate.Idle,
+            packages = listOf(
+                PackageFile("YouTube.apkm", "file:///storage/emulated/0/Download/YouTube.apkm".toUri(), 45_000_000L, 1_000L, "Downloads"),
+                PackageFile("App.xapk", "file:///storage/usb/App.xapk".toUri(), 12_000_000L, 900L, "USB")
+            )
+        )
+
+        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        checkLightAndDark()
+    }
+
+    @Test
+    fun packagesAllFilesAccess() {
+        show(loaded(), SelfUpdate.Idle, allFiles = false)
+
+        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        checkLightAndDark()
+    }
+
     private fun check(state: AppUpdaterUiState) {
         show(state, SelfUpdate.Idle)
         checkLightAndDark()
@@ -94,7 +120,12 @@ class AccessibilityTest {
         compose.onRoot().tryPerformAccessibilityChecks()
     }
 
-    private fun show(state: AppUpdaterUiState, selfUpdate: SelfUpdate) {
+    private fun show(
+        state: AppUpdaterUiState,
+        selfUpdate: SelfUpdate,
+        packages: List<PackageFile> = emptyList(),
+        allFiles: Boolean = true
+    ) {
         compose.setContent {
             AppUpdaterTheme(darkTheme = dark) {
                 AppUpdaterScreen(
@@ -102,13 +133,15 @@ class AccessibilityTest {
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
                     onRefresh = {},
-                    onPickBundle = {},
+                    onPickBundle = null,
                     onApkMirror = {},
                     onPlay = {},
                     onIncludeDisabledAppsChange = {},
                     onThemeChange = {},
                     selfUpdate = selfUpdate,
-                    onUpdateApp = {}
+                    onUpdateApp = {},
+                    packages = packages,
+                    allFiles = allFiles
                 )
             }
         }
