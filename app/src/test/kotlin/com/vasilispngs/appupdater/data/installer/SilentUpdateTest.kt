@@ -129,7 +129,7 @@ class SilentUpdateTest {
                     .build()
             }
             .build()
-        val updater = SelfUpdater(context, backgroundScope, installer, client, { now }, dispatcher)
+        val updater = SelfUpdater(context, this, installer, client, { now }, dispatcher)
 
         updater.check()
         testScheduler.advanceUntilIdle()
@@ -191,7 +191,7 @@ class SilentUpdateTest {
                     .build()
             }
             .build()
-        val updater = SelfUpdater(context, backgroundScope, installer, client, { now }, dispatcher)
+        val updater = SelfUpdater(context, this, installer, client, { now }, dispatcher)
 
         updater.check()
         testScheduler.advanceUntilIdle()
