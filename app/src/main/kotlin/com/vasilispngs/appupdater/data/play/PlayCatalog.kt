@@ -49,9 +49,9 @@ class PlayCatalog(engine: Lazy<HttpEngine>, device: Lazy<DeviceProfile>) {
 
     private suspend fun <T> request(call: suspend PlayClient.() -> T): T = try {
         client.call()
-    } catch (exception: PlayException.Unauthorized) {
+    } catch (_: PlayException.Unauthorized) {
         sessions.invalidateAnonymous()
-        throw exception
+        client.call()
     }
 
     private companion object {
