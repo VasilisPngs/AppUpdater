@@ -29,7 +29,15 @@
     <string name="check_failed">Couldn\'t check for updates</string>
     <string name="try_again">Try again</string>
     <string name="no_browser">No app can open links</string>
-    <string name="no_file_picker">No app can pick files</string>
+    <string name="back">Back</string>
+    <string name="downloads">Downloads</string>
+    <string name="internal_storage">Internal storage</string>
+    <string name="all_files_access">All files access</string>
+    <string name="all_files_access_description">Needed to find APK bundles in Downloads and USB storage. From a computer: %1$s</string>
+    <string name="all_files_access_command" translatable="false">adb shell appops set --uid %1$s MANAGE_EXTERNAL_STORAGE allow</string>
+    <string name="no_packages">No APK bundles found</string>
+    <string name="no_packages_note">APK, APKM, APKS, and XAPK files in Downloads or USB storage appear here</string>
+    <string name="package_meta" translatable="false">%1$s • %2$s</string>
     <string name="app_installed">%1$s was installed</string>
     <string name="update_installed">%1$s was updated</string>
     <string name="app_updated">App updated</string>

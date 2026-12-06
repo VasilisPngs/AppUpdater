@@ -10,6 +10,7 @@ import com.aurora.gplayapi.engine.OkHttpEngine
 import com.vasilispngs.appupdater.data.api.SharedHttpClient
 import com.vasilispngs.appupdater.data.installer.BundleInstaller
 import com.vasilispngs.appupdater.data.installer.InstallRepository
+import com.vasilispngs.appupdater.data.installer.PackageFiles
 import com.vasilispngs.appupdater.data.installer.PackageInstallerManager
 import com.vasilispngs.appupdater.data.installer.PlayInstaller
 import com.vasilispngs.appupdater.data.installer.SelfUpdater
@@ -41,6 +42,7 @@ class AppContainer(context: Context) {
     val preferences = AppPreferences(context)
     val updates = AppUpdateRepository(context, playCatalog)
     val selfUpdater = SelfUpdater(context, scope, packageInstaller)
+    val packages = PackageFiles(context)
     val installs = InstallRepository(
         context,
         scope,

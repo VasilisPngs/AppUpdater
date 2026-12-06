@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
+import android.net.Uri
+import android.os.Environment
+import android.text.format.Formatter
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -77,6 +80,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FadeThroughNavigationTransitions
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -169,6 +173,8 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -176,6 +182,9 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import androidx.window.core.layout.WindowSizeClass
 import com.vasilispngs.appupdater.R
+import com.vasilispngs.appupdater.data.installer.PackageFile
+import com.vasilispngs.appupdater.data.installer.allFilesSettings
+import com.vasilispngs.appupdater.data.installer.hasSystemFilePicker
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
 import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
@@ -225,8 +234,10 @@ private val DialogBlurRadius = 15.dp
 private const val BLURRED_SCRIM_ALPHA = 0.2f
 private const val NOTICE_KEY = "notice"
 private const val EMPTY_KEY = "empty"
+private const val ALL_FILES_KEY = "all-files"
 private const val INSTALL_TYPE = "install"
 private const val UPDATE_TYPE = "update"
+private const val PACKAGE_TYPE = "package"
 
 @Serializable
 private sealed interface Screen : NavKey {
@@ -235,6 +246,9 @@ private sealed interface Screen : NavKey {
 
     @Serializable
     data object Settings : Screen
+
+    @Serializable
+    data object Packages : Screen
 }
 
 private class TopLevelItem(
@@ -264,6 +278,7 @@ fun AppUpdaterScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selfUpdate by viewModel.selfUpdate.collectAsStateWithLifecycle()
+    val packages by viewModel.packages.collectAsStateWithLifecycle()
     ReportDrawnWhen { uiState.loaded }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -279,7 +294,9 @@ fun AppUpdaterScreen(
     }
     val resources = LocalResources.current
     val noBrowser = stringResource(R.string.no_browser)
-    val noFilePicker = stringResource(R.string.no_file_picker)
+    val systemPicker = remember(context) { context.hasSystemFilePicker() }
+    val allFilesSettings = remember(context) { context.allFilesSettings() }
+    var allFiles by remember { mutableStateOf(Environment.isExternalStorageManager()) }
     val showMessage: (String) -> Unit = { message ->
         coroutineScope.launch { snackbarHostState.showSnackbar(message) }
     }
@@ -296,12 +313,21 @@ fun AppUpdaterScreen(
             else -> viewModel.updateFromPlay(update)
         }
     }
-    val pickBundle = {
-        try {
-            bundlePicker.launch(arrayOf("*/*"))
-        } catch (_: ActivityNotFoundException) {
-            showMessage(noFilePicker)
+    val onPickBundle: ((() -> Unit) -> Unit)? = if (systemPicker) {
+        { onUnavailable ->
+            try {
+                bundlePicker.launch(arrayOf("*/*"))
+            } catch (_: ActivityNotFoundException) {
+                onUnavailable()
+            }
         }
+    } else {
+        null
+    }
+    val onPackagesResume = {
+        val granted = Environment.isExternalStorageManager()
+        allFiles = granted
+        if (granted) viewModel.loadPackages()
     }
 
     uiState.messages.firstOrNull()?.let { message ->
@@ -323,13 +349,19 @@ fun AppUpdaterScreen(
         themeMode = themeMode,
         snackbarHostState = snackbarHostState,
         onRefresh = viewModel::refresh,
-        onPickBundle = pickBundle,
+        onPickBundle = onPickBundle,
         onApkMirror = { if (!openUrl(context, it)) showMessage(noBrowser) },
         onPlay = updateFromPlay,
         onIncludeDisabledAppsChange = viewModel::setIncludeDisabledApps,
         onThemeChange = viewModel::setThemeMode,
         selfUpdate = selfUpdate,
         onUpdateApp = viewModel::updateApp,
+        packages = packages,
+        allFiles = allFiles,
+        onAllFiles = allFilesSettings?.let { intent -> { val _ = runCatching { context.startActivity(intent) } } },
+        onPackagesResume = onPackagesResume,
+        onLoadPackages = viewModel::loadPackages,
+        onInstallPackage = viewModel::installBundle,
         modifier = modifier
     )
 }
@@ -340,27 +372,38 @@ internal fun AppUpdaterScreen(
     themeMode: ThemeMode,
     snackbarHostState: SnackbarHostState,
     onRefresh: () -> Unit,
-    onPickBundle: () -> Unit,
+    onPickBundle: ((() -> Unit) -> Unit)?,
     onApkMirror: (String) -> Unit,
     onPlay: (AppUpdateInfo) -> Unit,
     onIncludeDisabledAppsChange: (Boolean) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     selfUpdate: SelfUpdate,
     onUpdateApp: () -> Unit,
+    packages: List<PackageFile>? = emptyList(),
+    allFiles: Boolean = true,
+    onAllFiles: (() -> Unit)? = null,
+    onPackagesResume: () -> Unit = {},
+    onLoadPackages: () -> Unit = {},
+    onInstallPackage: (Uri) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val backStack = rememberSerializable(serializer = serializer()) { NavBackStack<Screen>(Screen.Updates) }
     val current = backStack.last()
+    val topLevel = if (current == Screen.Settings) Screen.Settings else Screen.Updates
     val updatesListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
+    val packagesListState = rememberLazyListState()
     val updatesBarState = rememberTopAppBarState()
     val settingsBarState = rememberTopAppBarState()
+    val packagesBarState = rememberTopAppBarState()
     val updatesFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
+    val packagesFocus = remember { FocusRequester() }
     val navigationFocus = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
     val coroutineScope = rememberCoroutineScope()
     var themeDialog by rememberSaveable { mutableStateOf(false) }
+    var tabSwitch by remember { mutableStateOf(true) }
 
     val updates = remember(uiState.installedApps, uiState.updates) {
         val installedByPackage = uiState.installedApps.associateBy(InstalledApp::packageName)
@@ -376,11 +419,37 @@ internal fun AppUpdaterScreen(
         }
     }
 
-    val activeListState = if (current == Screen.Updates) updatesListState else settingsListState
-    val activeBarState = if (current == Screen.Updates) updatesBarState else settingsBarState
-    val activeFocus = if (current == Screen.Updates) updatesFocus else settingsFocus
+    val activeListState = when (current) {
+        Screen.Updates -> updatesListState
+        Screen.Settings -> settingsListState
+        Screen.Packages -> packagesListState
+    }
+    val activeBarState = when (current) {
+        Screen.Updates -> updatesBarState
+        Screen.Settings -> settingsBarState
+        Screen.Packages -> packagesBarState
+    }
+    val activeFocus = when (current) {
+        Screen.Updates -> updatesFocus
+        Screen.Settings -> settingsFocus
+        Screen.Packages -> packagesFocus
+    }
+    val goBack: () -> Unit = {
+        tabSwitch = current == Screen.Settings
+        backStack.removeLastOrNull()
+    }
+    val openPackages: () -> Unit = {
+        if (backStack.last() != Screen.Packages) {
+            tabSwitch = false
+            backStack.add(Screen.Packages)
+        }
+    }
+    val pickBundle: () -> Unit = {
+        if (onPickBundle != null) onPickBundle(openPackages) else openPackages()
+    }
     val navigate: (Screen) -> Unit = { screen ->
         if (screen != current) {
+            tabSwitch = true
             backStack.subList(1, backStack.size).clear()
             if (screen != Screen.Updates) backStack.add(screen)
         } else {
@@ -418,7 +487,7 @@ internal fun AppUpdaterScreen(
     NavigationSuiteScaffold(
         navigationItems = {
             TopLevelItems.forEach { (screen, item) ->
-                val selected = screen == current
+                val selected = screen == topLevel
                 NavigationSuiteItem(
                     selected = selected,
                     onClick = { navigate(screen) },
@@ -466,8 +535,16 @@ internal fun AppUpdaterScreen(
     ) {
         val content: @Composable (Screen) -> Unit = { screen ->
             val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(
-                scrollableState = if (screen == Screen.Updates) updatesListState else settingsListState,
-                state = if (screen == Screen.Updates) updatesBarState else settingsBarState
+                scrollableState = when (screen) {
+                    Screen.Updates -> updatesListState
+                    Screen.Settings -> settingsListState
+                    Screen.Packages -> packagesListState
+                },
+                state = when (screen) {
+                    Screen.Updates -> updatesBarState
+                    Screen.Settings -> settingsBarState
+                    Screen.Packages -> packagesBarState
+                }
             )
             val listColumns = if (screen == Screen.Updates) columns else 1
             val listWidth = MaxListWidth * listColumns + ListItemDefaults.SegmentedGap * (listColumns - 1)
@@ -481,22 +558,50 @@ internal fun AppUpdaterScreen(
                 Scaffold(
                     topBar = {
                         TopAppBar(
-                            title = { Text(text = stringResource(TopLevelItems.getValue(screen).labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            title = {
+                                val titleRes = when (screen) {
+                                    Screen.Updates -> R.string.updates
+                                    Screen.Settings -> R.string.settings
+                                    Screen.Packages -> R.string.install_bundle
+                                }
+                                Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            navigationIcon = {
+                                if (screen == Screen.Packages) {
+                                    BarAction(
+                                        icon = R.drawable.ic_arrow_back,
+                                        label = stringResource(R.string.back),
+                                        onClick = goBack,
+                                        modifier = Modifier.focusProperties { down = packagesFocus }
+                                    )
+                                }
+                            },
                             actions = {
-                                if (screen == Screen.Updates) {
-                                    val toUpdates = Modifier.focusProperties { down = updatesFocus }
-                                    BarAction(
-                                        icon = R.drawable.ic_refresh,
-                                        label = stringResource(R.string.refresh),
-                                        onClick = onRefresh,
-                                        modifier = toUpdates
-                                    )
-                                    BarAction(
-                                        icon = R.drawable.ic_apk_install,
-                                        label = stringResource(R.string.install_bundle),
-                                        onClick = onPickBundle,
-                                        modifier = toUpdates
-                                    )
+                                when (screen) {
+                                    Screen.Updates -> {
+                                        val toUpdates = Modifier.focusProperties { down = updatesFocus }
+                                        BarAction(
+                                            icon = R.drawable.ic_refresh,
+                                            label = stringResource(R.string.refresh),
+                                            onClick = onRefresh,
+                                            modifier = toUpdates
+                                        )
+                                        BarAction(
+                                            icon = R.drawable.ic_apk_install,
+                                            label = stringResource(R.string.install_bundle),
+                                            onClick = pickBundle,
+                                            modifier = toUpdates
+                                        )
+                                    }
+                                    Screen.Packages -> if (allFiles) {
+                                        BarAction(
+                                            icon = R.drawable.ic_refresh,
+                                            label = stringResource(R.string.refresh),
+                                            onClick = onLoadPackages,
+                                            modifier = Modifier.focusProperties { down = packagesFocus }
+                                        )
+                                    }
+                                    Screen.Settings -> Unit
                                 }
                             },
                             windowInsets = TopAppBarDefaults.windowInsets.add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
@@ -554,6 +659,22 @@ internal fun AppUpdaterScreen(
                                 selfUpdate = selfUpdate,
                                 onUpdateApp = onUpdateApp
                             )
+                            Screen.Packages -> PackagesView(
+                                listState = packagesListState,
+                                barState = packagesBarState,
+                                nestedScroll = scrollBehavior.nestedScrollConnection,
+                                focus = packagesFocus,
+                                contentPadding = contentPadding,
+                                emptyMinHeight = emptyMinHeight,
+                                allFiles = allFiles,
+                                onAllFiles = onAllFiles,
+                                packages = packages,
+                                onResume = onPackagesResume,
+                                onSelect = { uri ->
+                                    goBack()
+                                    onInstallPackage(uri)
+                                }
+                            )
                         }
                     }
                 }
@@ -561,8 +682,13 @@ internal fun AppUpdaterScreen(
         }
         NavDisplay(
             backStack = backStack,
-            transitionSpec = { FadeThroughNavigationTransitions.transform() },
-            popTransitionSpec = { FadeThroughNavigationTransitions.transform() },
+            onBack = goBack,
+            transitionSpec = {
+                if (tabSwitch) FadeThroughNavigationTransitions.transform() else HorizontalSharedAxisNavigationTransitions.forwardTransform()
+            },
+            popTransitionSpec = {
+                if (tabSwitch) FadeThroughNavigationTransitions.transform() else HorizontalSharedAxisNavigationTransitions.backwardTransform()
+            },
             predictivePopTransitionSpec = { predictiveBackTransition() }
         ) { screen -> NavEntry(screen, content = content) }
     }
@@ -852,6 +978,133 @@ private fun SettingsView(
                 Text(text = stringResource(R.string.disabled_apps))
             }
         }
+    }
+}
+
+@Composable
+private fun PackagesView(
+    listState: LazyListState,
+    barState: TopAppBarState,
+    nestedScroll: NestedScrollConnection,
+    focus: FocusRequester,
+    contentPadding: PaddingValues,
+    emptyMinHeight: Dp,
+    allFiles: Boolean,
+    onAllFiles: (() -> Unit)?,
+    packages: List<PackageFile>?,
+    onResume: () -> Unit,
+    onSelect: (Uri) -> Unit
+) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onResume() }
+    val context = LocalContext.current
+    val inputModeManager = LocalInputModeManager.current
+    val reveal = rememberTopReveal(listState, barState)
+    val motion = MaterialTheme.motionScheme
+    val fade = motion.defaultEffectsSpec<Float>()
+    val placement = motion.defaultSpatialSpec<IntOffset>()
+
+    LaunchedEffect(allFiles, packages) {
+        if (inputModeManager.inputMode == InputMode.Keyboard && ((!allFiles && onAllFiles != null) || !packages.isNullOrEmpty())) {
+            focus.requestFocus()
+        }
+    }
+
+    if (allFiles && packages == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(contentPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            LoadingIndicator()
+        }
+        return
+    }
+
+    LazyColumn(
+        state = listState,
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScroll)
+    ) {
+        if (!allFiles) {
+            item(key = ALL_FILES_KEY, contentType = ALL_FILES_KEY) {
+                AllFilesItem(
+                    onClick = onAllFiles,
+                    modifier = (if (onAllFiles != null) Modifier.focusRequester(focus).then(reveal.modifier) else Modifier)
+                        .animateItem(fade, placement, fade)
+                )
+            }
+        } else if (packages.isNullOrEmpty()) {
+            item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
+                EmptyState(
+                    symbol = R.drawable.ic_apk_install,
+                    title = stringResource(R.string.no_packages),
+                    message = stringResource(R.string.no_packages_note),
+                    modifier = Modifier
+                        .heightIn(min = emptyMinHeight)
+                        .animateItem(fade, placement, fade)
+                )
+            }
+        } else {
+            itemsIndexed(packages, key = { _, file -> file.uri.toString() }, contentType = { _, _ -> PACKAGE_TYPE }) { index, file ->
+                val size = remember(context, file.size) { Formatter.formatShortFileSize(context, file.size) }
+                SegmentedListItem(
+                    onClick = { onSelect(file.uri) },
+                    shapes = ListItemDefaults.segmentedShapes(index, packages.size),
+                    colors = listItemColors(),
+                    modifier = (if (index == 0) Modifier.focusRequester(focus).then(reveal.modifier) else Modifier)
+                        .animateItem(fade, placement, fade),
+                    leadingContent = {
+                        Icon(painter = painterResource(R.drawable.ic_apk_install), contentDescription = null)
+                    },
+                    supportingContent = {
+                        Text(text = stringResource(R.string.package_meta, file.location, size))
+                    }
+                ) {
+                    Text(text = file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllFilesItem(onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val shapes = ListItemDefaults.segmentedShapes(0, 1)
+    val leading = @Composable {
+        Icon(painter = painterResource(R.drawable.ic_warning), contentDescription = null, tint = MaterialTheme.colorScheme.error)
+    }
+    val supporting = @Composable {
+        Text(
+            text = stringResource(
+                R.string.all_files_access_description,
+                stringResource(R.string.all_files_access_command, LocalContext.current.packageName)
+            )
+        )
+    }
+    val headline = @Composable { Text(text = stringResource(R.string.all_files_access)) }
+    if (onClick != null) {
+        SegmentedListItem(
+            onClick = onClick,
+            shapes = shapes,
+            colors = listItemColors(),
+            modifier = modifier,
+            leadingContent = leading,
+            supportingContent = supporting,
+            content = headline
+        )
+    } else {
+        SegmentedListItem(
+            shapes = shapes,
+            colors = listItemColors(),
+            modifier = modifier,
+            leadingContent = leading,
+            supportingContent = supporting,
+            content = headline
+        )
     }
 }
 
