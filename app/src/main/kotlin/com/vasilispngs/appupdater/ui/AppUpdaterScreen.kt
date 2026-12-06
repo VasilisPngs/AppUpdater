@@ -284,6 +284,7 @@ fun AppUpdaterScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selfUpdate by viewModel.selfUpdate.collectAsStateWithLifecycle()
     val packages by viewModel.packages.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.checkSelfUpdate() }
     ReportDrawnWhen { uiState.loaded }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current

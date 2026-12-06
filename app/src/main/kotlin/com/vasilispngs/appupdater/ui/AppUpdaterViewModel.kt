@@ -86,7 +86,6 @@ class AppUpdaterViewModel(
     private fun start() {
         if (started) return
         started = true
-        selfUpdater.check()
         viewModelScope.launch {
             repository.packageChanges.collect { packageName ->
                 AppIconCache.evict(packageName)
@@ -114,6 +113,7 @@ class AppUpdaterViewModel(
     }
 
     fun refresh() {
+        selfUpdater.check()
         if (!state.value.scanning) scanForUpdates()
     }
 
@@ -181,6 +181,8 @@ class AppUpdaterViewModel(
         if (state.value.includeDisabledApps == include) return
         viewModelScope.launch { preferences.setIncludeDisabledApps(include) }
     }
+
+    fun checkSelfUpdate() = selfUpdater.check()
 
     fun updateApp() = selfUpdater.update()
 
