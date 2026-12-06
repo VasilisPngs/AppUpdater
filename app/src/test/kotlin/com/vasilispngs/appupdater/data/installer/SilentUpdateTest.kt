@@ -6,11 +6,17 @@ import android.content.pm.PackageInstaller
 import android.os.Looper
 import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.FailureException
+import com.vasilispngs.appupdater.data.model.SelfUpdate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import okhttp3.Headers.Companion.toHeaders
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,17 +32,21 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowPackageInstaller
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
 
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [SilentUpdateTest.Installer::class, SilentUpdateTest.Session::class])
 class SilentUpdateTest {
+    private val context = RuntimeEnvironment.getApplication()
     private val dispatcher = StandardTestDispatcher()
-    private val installer = PackageInstallerManager(RuntimeEnvironment.getApplication(), dispatcher)
+    private val installer = PackageInstallerManager(context, dispatcher)
 
     @After
     fun reset() {
         Installer.requested.clear()
         Session.statuses.clear()
+        File(context.noBackupFilesDir, UPDATED_MARKER).delete()
     }
 
     @Test
@@ -66,7 +76,6 @@ class SilentUpdateTest {
 
     @Test
     fun `confirms a self-update only when the installed APK matches the expected digest`() {
-        val context = RuntimeEnvironment.getApplication()
         val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
         context.applicationInfo.sourceDir = source.path
         val marker = File(context.noBackupFilesDir, UPDATED_MARKER)
@@ -80,6 +89,147 @@ class SilentUpdateTest {
         assertFalse(marker.exists())
     }
 
+    @Test
+    fun `rechecks with etag after max-age and detects a newer release`() = runTest(dispatcher) {
+        val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
+        context.applicationInfo.sourceDir = source.path
+        val installedDigest = source.inputStream().use(::sha256)
+        var now = 100_000L
+        val seenTags = mutableListOf<String?>()
+        val responses = ArrayDeque(
+            listOf(
+                FakeResponse(
+                    code = HttpURLConnection.HTTP_OK,
+                    headers = mapOf("ETag" to "\"v1\"", "Cache-Control" to "public, max-age=60, s-maxage=60"),
+                    body = releaseBody(installedDigest)
+                ),
+                FakeResponse(
+                    code = HttpURLConnection.HTTP_NOT_MODIFIED,
+                    headers = mapOf("ETag" to "W/\"v1\"", "Cache-Control" to "public, max-age=60, s-maxage=60")
+                ),
+                FakeResponse(
+                    code = HttpURLConnection.HTTP_OK,
+                    headers = mapOf("ETag" to "\"v2\"", "Cache-Control" to "public, max-age=60, s-maxage=60"),
+                    body = releaseBody("sha256:newer")
+                )
+            )
+        )
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                seenTags += request.header("If-None-Match")
+                val next = responses.removeFirst()
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(next.code)
+                    .message("")
+                    .headers(next.headers.toHeaders())
+                    .body(next.body.toResponseBody())
+                    .build()
+            }
+            .build()
+        val updater = SelfUpdater(context, backgroundScope, installer, client, { now }, dispatcher)
+
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Idle, updater.status.value)
+        assertEquals(listOf<String?>(null), seenTags)
+
+        now += 30_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, seenTags.size)
+
+        now += 30_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Idle, updater.status.value)
+        assertEquals(listOf(null, "\"v1\""), seenTags)
+
+        now += 60_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Available, updater.status.value)
+        assertEquals(listOf(null, "\"v1\"", "\"v1\""), seenTags)
+    }
+
+    @Test
+    fun `keeps available update on network error and respects rate-limit backoff`() = runTest(dispatcher) {
+        val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
+        context.applicationInfo.sourceDir = source.path
+        var now = 1_000_000L
+        var calls = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                calls++
+                val next = when (calls) {
+                    1 -> FakeResponse(
+                        code = HttpURLConnection.HTTP_OK,
+                        headers = mapOf("ETag" to "\"v2\"", "Cache-Control" to "public, max-age=60"),
+                        body = releaseBody("sha256:newer")
+                    )
+                    2 -> throw IOException("offline")
+                    3 -> FakeResponse(
+                        code = HttpURLConnection.HTTP_FORBIDDEN,
+                        headers = mapOf("X-RateLimit-Remaining" to "0", "X-RateLimit-Reset" to "1500")
+                    )
+                    4 -> FakeResponse(
+                        code = HttpURLConnection.HTTP_FORBIDDEN,
+                        headers = mapOf("Retry-After" to "120")
+                    )
+                    else -> FakeResponse(code = HttpURLConnection.HTTP_NOT_MODIFIED)
+                }
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(next.code)
+                    .message("")
+                    .headers(next.headers.toHeaders())
+                    .body(next.body.toResponseBody())
+                    .build()
+            }
+            .build()
+        val updater = SelfUpdater(context, backgroundScope, installer, client, { now }, dispatcher)
+
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Available, updater.status.value)
+
+        now += 60_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Available, updater.status.value)
+        assertEquals(2, calls)
+
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Available, updater.status.value)
+        assertEquals(3, calls)
+
+        now = 1_499_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, calls)
+
+        now = 1_500_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(4, calls)
+
+        now = 1_619_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(4, calls)
+
+        now = 1_620_000L
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(5, calls)
+        assertEquals(SelfUpdate.Available, updater.status.value)
+    }
+
     private suspend fun TestScope.install(): Result<String> {
         val apk = ApkSource("base.apk", 3) { "apk".byteInputStream() }
         val result = async { installer.install(listOf(apk), packageName = PACKAGE) }
@@ -90,8 +240,17 @@ class SilentUpdateTest {
         return result.await()
     }
 
+    private fun releaseBody(digest: String) =
+        """{"assets":[{"name":"AppUpdater.apk","browser_download_url":"https://example.invalid/AppUpdater.apk","digest":"$digest"}]}"""
+
     private fun status(code: Int, message: String? = null) =
         Intent().putExtra(PackageInstaller.EXTRA_STATUS, code).putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, message)
+
+    private class FakeResponse(
+        val code: Int,
+        val headers: Map<String, String> = emptyMap(),
+        val body: String = ""
+    )
 
     @Implements(PackageInstaller::class)
     class Installer : ShadowPackageInstaller() {
