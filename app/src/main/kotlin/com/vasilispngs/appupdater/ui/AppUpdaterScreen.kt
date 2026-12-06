@@ -121,6 +121,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.rememberTopAppBarState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -138,6 +139,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -509,8 +511,7 @@ internal fun AppUpdaterScreen(
     SideEffect(window, navigationBarScrim) { window?.isNavigationBarContrastEnforced = navigationBarScrim }
     val updatesAvailable = pluralStringResource(R.plurals.updates_available, updates.size, updates.size)
 
-    val context = LocalContext.current
-    val television = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+    val television = isTelevision()
     val overscan = if (television) {
         WindowInsets(TvOverscanHorizontal, TvOverscanVertical, TvOverscanHorizontal, TvOverscanVertical)
     } else {
@@ -1047,12 +1048,14 @@ private fun PackagesView(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(nestedScroll)
+            .focusRequester(focus)
+            .focusRestorer()
     ) {
         if (!allFiles) {
             item(key = ALL_FILES_KEY, contentType = ALL_FILES_KEY) {
                 AllFilesItem(
                     onClick = onAllFiles,
-                    modifier = (if (onAllFiles != null) Modifier.focusRequester(focus).then(reveal.modifier) else Modifier)
+                    modifier = (if (onAllFiles != null) reveal.modifier else Modifier)
                         .animateItem(fade, placement, fade)
                 )
             }
@@ -1074,7 +1077,7 @@ private fun PackagesView(
                     onClick = { onSelect(file.uri) },
                     shapes = ListItemDefaults.segmentedShapes(index, packages.size),
                     colors = listItemColors(),
-                    modifier = (if (index == 0) Modifier.focusRequester(focus).then(reveal.modifier) else Modifier)
+                    modifier = (if (index == 0) reveal.modifier else Modifier)
                         .animateItem(fade, placement, fade),
                     leadingContent = {
                         Icon(painter = painterResource(R.drawable.ic_apk_install), contentDescription = null)
@@ -1128,20 +1131,32 @@ private fun AllFilesItem(onClick: (() -> Unit)?, modifier: Modifier = Modifier) 
 }
 
 @Composable
+private fun isTelevision(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+}
+
+@Composable
 private fun BarAction(
     @DrawableRes icon: Int,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = { PlainTooltip { Text(text = label) } },
-        state = rememberTooltipState()
-    ) {
+    val button = @Composable {
         IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier) {
             Icon(painter = painterResource(icon), contentDescription = label)
         }
+    }
+    if (isTelevision()) {
+        button()
+    } else {
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+            tooltip = { PlainTooltip { Text(text = label) } },
+            state = rememberTooltipState(),
+            content = button
+        )
     }
 }
 
@@ -1422,6 +1437,7 @@ private fun ThemeDialog(
         },
         title = { Text(text = stringResource(R.string.theme)) },
         text = {
+            val optionShape = MaterialTheme.shapes.large
             Column(modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                 ThemeMode.entries.forEach { mode ->
                     val selected = mode == current
@@ -1430,7 +1446,15 @@ private fun ThemeDialog(
                             .fillMaxWidth()
                             .then(if (selected) Modifier.focusRequester(focus) else Modifier)
                             .height(OptionHeight)
-                            .selectable(selected = selected, onClick = { onSelect(mode) }, role = Role.RadioButton),
+                            .clip(optionShape)
+                            .selectable(
+                                selected = selected,
+                                interactionSource = null,
+                                indication = ripple(focusRingShape = optionShape),
+                                role = Role.RadioButton,
+                                onClick = { onSelect(mode) }
+                            )
+                            .padding(horizontal = SmallSpacing),
                         horizontalArrangement = Arrangement.spacedBy(ContentMargin),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
