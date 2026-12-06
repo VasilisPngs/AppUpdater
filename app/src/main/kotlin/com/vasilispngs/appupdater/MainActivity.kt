@@ -2,6 +2,7 @@ package com.vasilispngs.appupdater
 
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
@@ -15,7 +16,9 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vasilispngs.appupdater.ui.AppUpdaterScreen
 import com.vasilispngs.appupdater.ui.AppUpdaterViewModel
+import com.vasilispngs.appupdater.ui.TvAppUpdaterScreen
 import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
+import com.vasilispngs.appupdater.ui.theme.AppUpdaterTvTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppUpdaterViewModel by viewModels { AppUpdaterViewModel.Factory }
@@ -25,11 +28,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.enableEdgeToEdge(window)
         if (savedInstanceState == null) installFromIntent(intent)
+        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             themeMode?.let { current ->
-                AppUpdaterTheme {
-                    AppUpdaterScreen(viewModel = viewModel, themeMode = current)
+                if (isTv) {
+                    AppUpdaterTvTheme {
+                        TvAppUpdaterScreen(viewModel = viewModel, themeMode = current)
+                    }
+                } else {
+                    AppUpdaterTheme {
+                        AppUpdaterScreen(viewModel = viewModel, themeMode = current)
+                    }
                 }
                 SideEffect { ready = true }
             }

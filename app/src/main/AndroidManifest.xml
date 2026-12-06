@@ -36,7 +36,9 @@
 
     <application
         android:name=".AppUpdaterApplication"
+        android:allowBackup="true"
         android:banner="@drawable/banner"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -57,6 +59,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
 
                 <data android:scheme="content" />
+                <data android:mimeType="application/vnd.android.package-archive" />
                 <data android:mimeType="application/vnd.apkm" />
                 <data android:mimeType="application/vnd.apkm+zip" />
                 <data android:mimeType="application/octet-stream" />

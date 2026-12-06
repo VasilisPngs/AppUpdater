@@ -79,6 +79,8 @@ class AppUpdaterViewModel(
 
     val packages: StateFlow<List<PackageFile>?> = availablePackages.asStateFlow()
 
+    val storageChanges = packageFiles.storageChanges
+
     val themeMode: StateFlow<ThemeMode?> = preferences.themeMode
         .onStart { preferences.restoreThemeMode() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
