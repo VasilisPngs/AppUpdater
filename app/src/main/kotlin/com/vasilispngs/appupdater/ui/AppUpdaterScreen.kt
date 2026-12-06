@@ -129,6 +129,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -151,6 +152,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -409,6 +411,7 @@ internal fun AppUpdaterScreen(
     val settingsFocus = remember { FocusRequester() }
     val packagesFocus = remember { FocusRequester() }
     val navigationFocus = remember { FocusRequester() }
+    val snackbarFocus = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
     val coroutineScope = rememberCoroutineScope()
     var themeDialog by rememberSaveable { mutableStateOf(false) }
@@ -447,6 +450,9 @@ internal fun AppUpdaterScreen(
             installedByPackage[update.packageName]?.let { it to update }
         }
     }
+    val hasUpdatesContent = updates.isNotEmpty() || (uiState.loaded && uiState.problems.isNotEmpty())
+    val hasPackagesContent = (!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty())
+    val snackbarAction = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
 
     LaunchedEffect(uiState.loaded) {
         if (uiState.loaded && current == Screen.Updates && inputModeManager.inputMode == InputMode.Keyboard) {
@@ -469,6 +475,11 @@ internal fun AppUpdaterScreen(
         Screen.Updates -> updatesFocus
         Screen.Settings -> settingsFocus
         Screen.Packages -> packagesFocus
+    }
+    val activeContent = when (current) {
+        Screen.Updates -> hasUpdatesContent
+        Screen.Settings -> true
+        Screen.Packages -> hasPackagesContent
     }
     val goBack: () -> Unit = {
         tabSwitch = current == Screen.Settings
@@ -550,14 +561,19 @@ internal fun AppUpdaterScreen(
                         .focusProperties {
                             val first = screen == TopLevelItems.keys.first()
                             val last = screen == TopLevelItems.keys.last()
+                            val contentTarget = when {
+                                activeContent -> activeFocus
+                                snackbarAction -> snackbarFocus
+                                else -> FocusRequester.Default
+                            }
                             if (navigationBar) {
-                                up = activeFocus
+                                up = contentTarget
                                 if (first) start = FocusRequester.Cancel
                                 if (last) end = FocusRequester.Cancel
                             } else {
-                                end = activeFocus
+                                end = contentTarget
                                 if (first) up = FocusRequester.Cancel
-                                if (last) down = FocusRequester.Cancel
+                                if (last) down = if (snackbarAction) snackbarFocus else FocusRequester.Cancel
                             }
                         }
                 )
@@ -584,11 +600,22 @@ internal fun AppUpdaterScreen(
             val listWidth = MaxListWidth * listColumns + ListItemDefaults.SegmentedGap * (listColumns - 1)
             val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
             var consumedInsets by remember { mutableStateOf(WindowInsets(0)) }
+            var snackbarHeight by remember { mutableIntStateOf(0) }
             BoxWithConstraints(modifier = Modifier.onConsumedWindowInsetsChanged { consumedInsets = it }) {
                 val layoutDirection = LocalLayoutDirection.current
                 val insets = contentInsets.exclude(consumedInsets).asPaddingValues()
                 val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
                 val sideMargin = ((safeWidth - listWidth) / 2).coerceAtLeast(margin)
+                val updatesDown = when {
+                    hasUpdatesContent -> updatesFocus
+                    snackbarAction -> snackbarFocus
+                    else -> FocusRequester.Default
+                }
+                val packagesDown = when {
+                    hasPackagesContent -> packagesFocus
+                    snackbarAction -> snackbarFocus
+                    else -> FocusRequester.Default
+                }
                 Scaffold(
                     topBar = {
                         TopAppBar(
@@ -606,14 +633,14 @@ internal fun AppUpdaterScreen(
                                         icon = R.drawable.ic_arrow_back,
                                         label = stringResource(R.string.back),
                                         onClick = goBack,
-                                        modifier = Modifier.focusProperties { down = packagesFocus }
+                                        modifier = Modifier.focusProperties { down = packagesDown }
                                     )
                                 }
                             },
                             actions = {
                                 when (screen) {
                                     Screen.Updates -> {
-                                        val toUpdates = Modifier.focusProperties { down = updatesFocus }
+                                        val toUpdates = Modifier.focusProperties { down = updatesDown }
                                         BarAction(
                                             icon = R.drawable.ic_refresh,
                                             label = stringResource(R.string.refresh),
@@ -632,7 +659,7 @@ internal fun AppUpdaterScreen(
                                             icon = R.drawable.ic_refresh,
                                             label = stringResource(R.string.refresh),
                                             onClick = onLoadPackages,
-                                            modifier = Modifier.focusProperties { down = packagesFocus }
+                                            modifier = Modifier.focusProperties { down = packagesDown }
                                         )
                                     }
                                     Screen.Settings -> Unit
@@ -643,7 +670,16 @@ internal fun AppUpdaterScreen(
                             scrollBehavior = scrollBehavior
                         )
                     },
-                    snackbarHost = { if (screen == current) SnackbarHost(hostState = snackbarHostState) },
+                    snackbarHost = {
+                        Box(modifier = Modifier.onSizeChanged { snackbarHeight = it.height }) {
+                            if (screen == current) {
+                                SnackbarHost(
+                                    hostState = snackbarHostState,
+                                    modifier = Modifier.focusRequester(snackbarFocus)
+                                )
+                            }
+                        }
+                    },
                     contentWindowInsets = contentInsets
                 ) { padding ->
                     val density = LocalDensity.current
@@ -651,7 +687,7 @@ internal fun AppUpdaterScreen(
                         start = padding.calculateStartPadding(layoutDirection) + sideMargin,
                         top = padding.calculateTopPadding(),
                         end = padding.calculateEndPadding(layoutDirection) + sideMargin,
-                        bottom = padding.calculateBottomPadding() + margin
+                        bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
                     )
                     val emptyMinHeight = (maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
                     val platformScroll = LocalBringIntoViewSpec.current
