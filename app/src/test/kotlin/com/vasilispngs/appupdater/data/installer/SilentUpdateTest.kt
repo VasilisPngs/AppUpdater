@@ -13,6 +13,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +25,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowPackageInstaller
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [SilentUpdateTest.Installer::class, SilentUpdateTest.Session::class])
@@ -59,6 +62,22 @@ class SilentUpdateTest {
 
         assertEquals(ErrorCode.Named("INSTALL_FAILED_ABORTED"), failure.code)
         assertEquals(listOf(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED), Installer.requested)
+    }
+
+    @Test
+    fun `confirms a self-update only when the installed APK matches the expected digest`() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
+        context.applicationInfo.sourceDir = source.path
+        val marker = File(context.noBackupFilesDir, UPDATED_MARKER)
+
+        marker.writeText("sha256:stale")
+        assertFalse(context.consumeSelfUpdate())
+        assertFalse(marker.exists())
+
+        marker.writeText(source.inputStream().use(::sha256))
+        assertTrue(context.consumeSelfUpdate())
+        assertFalse(marker.exists())
     }
 
     private suspend fun TestScope.install(): Result<String> {
