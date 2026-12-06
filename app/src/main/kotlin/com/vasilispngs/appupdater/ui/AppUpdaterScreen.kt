@@ -97,8 +97,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.ScrimDefaults
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -202,7 +204,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
 import java.text.NumberFormat
-import kotlin.math.roundToInt
 
 private val ContentMargin = 16.dp
 private val CompactMargin = 16.dp
@@ -282,7 +283,6 @@ fun AppUpdaterScreen(
     ReportDrawnWhen { uiState.loaded }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val bundlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::installBundle)
     }
@@ -297,14 +297,12 @@ fun AppUpdaterScreen(
     val systemPicker = remember(context) { context.hasSystemFilePicker() }
     val allFilesSettings = remember(context) { context.allFilesSettings() }
     var allFiles by remember { mutableStateOf(Environment.isExternalStorageManager()) }
-    val showMessage: (String) -> Unit = { message ->
-        coroutineScope.launch { snackbarHostState.showSnackbar(message) }
-    }
+    var transientMessage by remember { mutableStateOf<String?>(null) }
     val updateFromPlay: (AppUpdateInfo) -> Unit = { update ->
         when {
             update.playUpdate?.paid == true -> {
                 val listing = PLAY_LISTING_URL + update.packageName
-                if (!openUrl(context, listing, PLAY_STORE_PACKAGE) && !openUrl(context, listing)) showMessage(noBrowser)
+                if (!openUrl(context, listing, PLAY_STORE_PACKAGE) && !openUrl(context, listing)) transientMessage = noBrowser
             }
             askForNotifications(context, activity) -> {
                 pendingPlay = update.packageName
@@ -330,6 +328,13 @@ fun AppUpdaterScreen(
         if (granted) viewModel.loadPackages()
     }
 
+    transientMessage?.let { message ->
+        LaunchedEffect(message) {
+            snackbarHostState.showSnackbar(message)
+            transientMessage = null
+        }
+    }
+
     uiState.messages.firstOrNull()?.let { message ->
         LaunchedEffect(message.id) {
             snackbarHostState.showSnackbar(message.event.text(resources))
@@ -350,12 +355,13 @@ fun AppUpdaterScreen(
         snackbarHostState = snackbarHostState,
         onRefresh = viewModel::refresh,
         onPickBundle = onPickBundle,
-        onApkMirror = { if (!openUrl(context, it)) showMessage(noBrowser) },
+        onApkMirror = { if (!openUrl(context, it)) transientMessage = noBrowser },
         onPlay = updateFromPlay,
         onIncludeDisabledAppsChange = viewModel::setIncludeDisabledApps,
         onThemeChange = viewModel::setThemeMode,
         selfUpdate = selfUpdate,
         onUpdateApp = viewModel::updateApp,
+        hasMessage = uiState.messages.isNotEmpty() || transientMessage != null,
         packages = packages,
         allFiles = allFiles,
         onAllFiles = allFilesSettings?.let { intent -> { val _ = runCatching { context.startActivity(intent) } } },
@@ -379,6 +385,7 @@ internal fun AppUpdaterScreen(
     onThemeChange: (ThemeMode) -> Unit,
     selfUpdate: SelfUpdate,
     onUpdateApp: () -> Unit,
+    hasMessage: Boolean = false,
     packages: List<PackageFile>? = emptyList(),
     allFiles: Boolean = true,
     onAllFiles: (() -> Unit)? = null,
@@ -404,6 +411,33 @@ internal fun AppUpdaterScreen(
     val coroutineScope = rememberCoroutineScope()
     var themeDialog by rememberSaveable { mutableStateOf(false) }
     var tabSwitch by remember { mutableStateOf(true) }
+    val resources = LocalResources.current
+
+    LaunchedEffect(selfUpdate, hasMessage) {
+        if (hasMessage || selfUpdate == SelfUpdate.Idle) return@LaunchedEffect
+        val result = when (selfUpdate) {
+            SelfUpdate.Available -> snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.self_update_available),
+                actionLabel = resources.getString(R.string.self_update_install),
+                duration = SnackbarDuration.Indefinite
+            )
+            SelfUpdate.Downloading -> snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.self_update_downloading),
+                duration = SnackbarDuration.Indefinite
+            )
+            SelfUpdate.Installing -> snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.self_update_installing),
+                duration = SnackbarDuration.Indefinite
+            )
+            is SelfUpdate.Failed -> snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.self_update_failed).withCode(selfUpdate.code, resources),
+                actionLabel = resources.getString(R.string.try_again),
+                duration = SnackbarDuration.Indefinite
+            )
+            SelfUpdate.Idle -> return@LaunchedEffect
+        }
+        if (result == SnackbarResult.ActionPerformed) onUpdateApp()
+    }
 
     val updates = remember(uiState.installedApps, uiState.updates) {
         val installedByPackage = uiState.installedApps.associateBy(InstalledApp::packageName)
@@ -476,7 +510,6 @@ internal fun AppUpdaterScreen(
     val updatesAvailable = pluralStringResource(R.plurals.updates_available, updates.size, updates.size)
 
     val context = LocalContext.current
-    val resources = LocalResources.current
     val television = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
     val overscan = if (television) {
         WindowInsets(TvOverscanHorizontal, TvOverscanVertical, TvOverscanHorizontal, TvOverscanVertical)
@@ -655,9 +688,7 @@ internal fun AppUpdaterScreen(
                                 themeMode = themeMode,
                                 includeDisabledApps = uiState.includeDisabledApps,
                                 onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
-                                onTheme = { themeDialog = true },
-                                selfUpdate = selfUpdate,
-                                onUpdateApp = onUpdateApp
+                                onTheme = { themeDialog = true }
                             )
                             Screen.Packages -> PackagesView(
                                 listState = packagesListState,
@@ -915,9 +946,7 @@ private fun SettingsView(
     themeMode: ThemeMode,
     includeDisabledApps: Boolean,
     onIncludeDisabledAppsChange: (Boolean) -> Unit,
-    onTheme: () -> Unit,
-    selfUpdate: SelfUpdate,
-    onUpdateApp: () -> Unit
+    onTheme: () -> Unit
 ) {
     val motion = MaterialTheme.motionScheme
     val fade = motion.defaultEffectsSpec<Float>()
@@ -933,16 +962,6 @@ private fun SettingsView(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
     ) {
-        if (selfUpdate != SelfUpdate.Idle) {
-            item(key = "app-update") {
-                AppUpdateItem(
-                    status = selfUpdate,
-                    onUpdate = onUpdateApp,
-                    modifier = reveal.modifier.animateItem(fade, placement, fade)
-                )
-            }
-        }
-
         item(key = "appearance") {
             SectionHeader(text = stringResource(R.string.appearance), modifier = Modifier.animateItem(fade, placement, fade))
         }
@@ -952,7 +971,7 @@ private fun SettingsView(
                 onClick = onTheme,
                 shapes = ListItemDefaults.segmentedShapes(0, 1),
                 colors = listItemColors(),
-                modifier = (if (selfUpdate == SelfUpdate.Idle) reveal.modifier else Modifier).animateItem(fade, placement, fade),
+                modifier = reveal.modifier.animateItem(fade, placement, fade),
                 supportingContent = { Text(text = stringResource(themeMode.labelRes)) }
             ) {
                 Text(text = stringResource(R.string.theme))
@@ -1102,54 +1121,6 @@ private fun AllFilesItem(onClick: (() -> Unit)?, modifier: Modifier = Modifier) 
             colors = listItemColors(),
             modifier = modifier,
             leadingContent = leading,
-            supportingContent = supporting,
-            content = headline
-        )
-    }
-}
-
-@Composable
-private fun AppUpdateItem(status: SelfUpdate, onUpdate: () -> Unit, modifier: Modifier = Modifier) {
-    val shapes = ListItemDefaults.segmentedShapes(0, 1)
-    val headline = @Composable { Text(text = stringResource(R.string.self_update_available)) }
-    val supporting = @Composable {
-        when (status) {
-            is SelfUpdate.Downloading -> {
-                val animatedProgress by animateFloatAsState(
-                    targetValue = status.progress,
-                    animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
-                    label = "progress"
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
-                    Text(
-                        text = stringResource(R.string.self_update_downloading, (status.progress * 100).roundToInt()),
-                        style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES)
-                    )
-                    LinearWavyProgressIndicator(progress = { animatedProgress }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            SelfUpdate.Installing -> Column(verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
-                Text(text = stringResource(R.string.self_update_installing))
-                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            is SelfUpdate.Failed -> Text(text = stringResource(R.string.self_update_failed).withCode(status.code, LocalResources.current))
-            else -> Text(text = stringResource(R.string.self_update_install))
-        }
-    }
-    if (status == SelfUpdate.Available || status is SelfUpdate.Failed) {
-        SegmentedListItem(
-            onClick = onUpdate,
-            shapes = shapes,
-            colors = listItemColors(),
-            modifier = modifier,
-            supportingContent = supporting,
-            content = headline
-        )
-    } else {
-        SegmentedListItem(
-            shapes = shapes,
-            colors = listItemColors(),
-            modifier = modifier,
             supportingContent = supporting,
             content = headline
         )

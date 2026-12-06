@@ -26,7 +26,7 @@ import java.security.MessageDigest
 
 internal const val UPDATED_MARKER = "self-update"
 
-private class Release(val url: String, val size: Long, val digest: String)
+private class Release(val url: String, val digest: String)
 
 class SelfUpdater(
     private val context: Context,
@@ -59,7 +59,7 @@ class SelfUpdater(
         if (work?.isActive == true) return
         val newer = release ?: return
         if (state.value != SelfUpdate.Available && state.value !is SelfUpdate.Failed) return
-        state.value = SelfUpdate.Downloading(0f)
+        state.value = SelfUpdate.Downloading
         work = scope.launch {
             if (download(newer)) install(newer)
         }
@@ -74,25 +74,18 @@ class SelfUpdater(
         val asset = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name") == APK_NAME }
             ?: throw IOException("No $APK_NAME in the release")
         val installed = File(context.applicationInfo.sourceDir).inputStream().use(::sha256)
-        Release(asset.getString("browser_download_url"), asset.getLong("size"), asset.getString("digest"))
+        Release(asset.getString("browser_download_url"), asset.getString("digest"))
             .takeIf { it.digest != installed }
     }
 
     private suspend fun download(release: Release): Boolean {
-        state.value = SelfUpdate.Downloading(0f)
+        state.value = SelfUpdate.Downloading
         val downloaded = try {
             withContext(Dispatchers.IO) {
                 fetch(release.url) { response ->
-                    val total = response.body.contentLength().takeIf { it > 0 } ?: release.size
                     response.body.byteStream().use { input ->
                         apk.outputStream().use { output ->
-                            var copied = 0L
-                            sha256(input) { buffer, read ->
-                                output.write(buffer, 0, read)
-                                copied += read
-                                val progress = if (total > 0L) (copied.toFloat() / total).coerceIn(0f, 1f) else 0f
-                                state.value = SelfUpdate.Downloading(progress)
-                            }
+                            sha256(input) { buffer, read -> output.write(buffer, 0, read) }
                         }
                     }
                 } == release.digest

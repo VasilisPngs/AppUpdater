@@ -69,7 +69,7 @@ class AccessibilityTest {
 
     @Test
     fun settings() {
-        show(loaded(), SelfUpdate.Available)
+        show(loaded(), SelfUpdate.Idle)
 
         compose.onNodeWithText(string(R.string.settings)).performClick()
         checkLightAndDark()
@@ -78,10 +78,8 @@ class AccessibilityTest {
     }
 
     @Test
-    fun appUpdateDownload() {
-        show(loaded(), SelfUpdate.Downloading(DOWNLOADED))
-
-        compose.onNodeWithText(string(R.string.settings)).performClick()
+    fun appUpdateAvailable() {
+        show(loaded(), SelfUpdate.Available)
         checkLightAndDark()
     }
 
