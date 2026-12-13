@@ -8,6 +8,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 class ApkMirrorClient(private val userAgent: String) {
 
@@ -41,10 +42,10 @@ class ApkMirrorClient(private val userAgent: String) {
             val release = entry.optJSONObject("release")
 
             ApkMirrorApp(
-                packageName = entry.optString("pname"),
-                name = entry.optJSONObject("app")?.optString("name").orEmpty(),
-                versionName = release?.optString("version").orEmpty(),
-                publishDate = release?.optString("publish_date").orEmpty(),
+                packageName = entry.stringOrEmpty("pname"),
+                name = entry.optJSONObject("app")?.stringOrEmpty("name").orEmpty(),
+                versionName = release?.stringOrEmpty("version").orEmpty(),
+                publishDate = release?.stringOrEmpty("publish_date").orEmpty(),
                 apks = parseApks(entry.optJSONArray("apks"))
             )
         }
@@ -57,12 +58,12 @@ class ApkMirrorClient(private val userAgent: String) {
 
             ApkMirrorApk(
                 versionCode = entry.optLong("version_code"),
-                description = entry.optString("description"),
-                link = entry.optString("link"),
-                publishDate = entry.optString("publish_date"),
+                description = entry.stringOrEmpty("description"),
+                link = entry.stringOrEmpty("link"),
+                publishDate = entry.stringOrEmpty("publish_date"),
                 architectures = parseStrings(entry.optJSONArray("arches")),
                 densities = parseStrings(entry.optJSONArray("dpis")),
-                minimumApi = entry.optString("minapi").toIntOrNull() ?: 0,
+                minimumApi = entry.stringOrEmpty("minapi").toIntOrNull() ?: 0,
                 capabilities = parseStrings(entry.optJSONArray("capabilities")),
                 signatureSha1s = parseStrings(entry.optJSONArray("signatures-sha1")),
                 signatureSha256s = parseStrings(entry.optJSONArray("signatures-sha256"))
@@ -73,9 +74,11 @@ class ApkMirrorClient(private val userAgent: String) {
     private fun parseStrings(values: JSONArray?): List<String> {
         if (values == null) return emptyList()
         return (0 until values.length()).mapNotNull { index ->
-            values.optString(index).lowercase().ifBlank { null }
+            if (values.isNull(index)) null else values.optString(index).lowercase(Locale.ROOT).ifBlank { null }
         }
     }
+
+    private fun JSONObject.stringOrEmpty(name: String): String = if (isNull(name)) "" else optString(name)
 
     private companion object {
         const val APP_EXISTS_URL = "https://www.apkmirror.com/wp-json/apkm/v1/app_exists/"

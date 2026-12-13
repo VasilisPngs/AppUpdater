@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -129,12 +130,12 @@ class BundleInstaller(
                 fileName.substringAfterLast('-')
             else -> return null
         }
-        return qualifier.lowercase().replace('-', '_').takeIf { it != MASTER_SPLIT && it != NO_DENSITY }
+        return qualifier.lowercase(Locale.ROOT).replace('-', '_').takeIf { it != MASTER_SPLIT && it != NO_DENSITY }
     }
 
     private fun pickAbi(abis: Map<String, List<ZipEntry>>): List<ZipEntry> {
         if (abis.isEmpty()) return emptyList()
-        val supported = Build.SUPPORTED_ABIS.map { it.lowercase().replace('-', '_') }
+        val supported = Build.SUPPORTED_ABIS.map { it.lowercase(Locale.ROOT).replace('-', '_') }
         return supported.firstNotNullOfOrNull { abis[it] } ?: emptyList()
     }
 
@@ -152,7 +153,7 @@ class BundleInstaller(
         if (languages.isEmpty()) return emptyList()
         val locales = context.resources.configuration.locales
         val deviceLanguages = (0 until locales.size())
-            .map { locales.get(it).language.lowercase() }
+            .map { locales.get(it).language.lowercase(Locale.ROOT) }
             .toSet()
         val matching = languages.filterKeys { it in deviceLanguages }.values.flatten()
         return matching.ifEmpty { languages[FALLBACK_LANGUAGE] ?: languages.values.flatten() }

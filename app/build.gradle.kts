@@ -73,6 +73,15 @@ android {
         jniLibs {
             excludes += "**/libdatastore_shared_counter.so"
         }
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "kotlin/**/*.kotlin_builtins",
+                "google/protobuf/*.proto",
+                "core/*.proto.bin",
+                "com/aurora/gplayapi/device/**"
+            )
+        }
     }
 
     testOptions {
