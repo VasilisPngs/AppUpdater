@@ -1,6 +1,7 @@
 package com.vasilispngs.appupdater.data.installer
 
 import android.net.Uri
+import androidx.core.net.toUri
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.FailureException
 import org.junit.Assert.assertEquals
@@ -43,5 +44,34 @@ class BundleInstallerTest {
         }
 
         assertEquals(Failure.BadFile, exception.failure)
+    }
+
+    @Test
+    fun `deletes an installed file inside Downloads and keeps files outside Downloads`() {
+        val downloads = temp.newFolder("Download")
+        val usb = temp.newFolder("USB")
+        val downloaded = File(downloads, "app.apkm").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val removable = File(usb, "app.apkm").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        assertTrue(installer.deleteFromDownloads(Uri.fromFile(downloaded), downloaded, downloaded.name, downloads))
+        assertFalse(downloaded.exists())
+
+        assertFalse(installer.deleteFromDownloads(Uri.fromFile(removable), removable, removable.name, downloads))
+        assertTrue(removable.exists())
+    }
+
+    @Test
+    fun `deletes a matching Downloads copy for read-only content URIs only when content matches`() {
+        val downloads = temp.newFolder("Download")
+        val contentUri = "content://com.android.chrome.FileProvider/downloads/app.apkm".toUri()
+        val cached = temp.newFile("bundle_cached.apkm").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+        val different = File(downloads, "app.apkm").apply { writeBytes(byteArrayOf(9, 9, 9, 9)) }
+
+        assertFalse(installer.deleteFromDownloads(contentUri, cached, "app.apkm", downloads))
+        assertTrue(different.exists())
+
+        different.writeBytes(byteArrayOf(5, 6, 7, 8))
+        assertTrue(installer.deleteFromDownloads(contentUri, cached, "app.apkm", downloads))
+        assertFalse(different.exists())
     }
 }

@@ -104,6 +104,9 @@ class AppUpdaterViewModel(
             installs.results.collect { event ->
                 val message = UserMessage(nextMessageId++, event)
                 state.update { it.copy(messages = it.messages + message) }
+                if (availablePackages.value != null && (event is InstallEvent.Installed || event is InstallEvent.Finished)) {
+                    availablePackages.value = packageFiles.list()
+                }
             }
         }
         viewModelScope.launch {

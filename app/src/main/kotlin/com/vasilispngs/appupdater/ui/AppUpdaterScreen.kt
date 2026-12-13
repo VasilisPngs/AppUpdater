@@ -18,6 +18,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.CapturedAnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -148,6 +150,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -301,6 +304,8 @@ fun AppUpdaterScreen(
     }
     val resources = LocalResources.current
     val noBrowser = stringResource(R.string.no_browser)
+    val toolbarColor = MaterialTheme.colorScheme.surface.toArgb()
+    val television = isTelevision()
     val systemPicker = remember(context) { context.hasSystemFilePicker() }
     val allFilesSettings = remember(context) { context.allFilesSettings() }
     var allFiles by remember { mutableStateOf(Environment.isExternalStorageManager()) }
@@ -362,7 +367,14 @@ fun AppUpdaterScreen(
         snackbarHostState = snackbarHostState,
         onRefresh = viewModel::refresh,
         onPickBundle = onPickBundle,
-        onApkMirror = { if (!openUrl(context, it)) transientMessage = noBrowser },
+        onApkMirror = { url ->
+            val opened = if (television) {
+                openUrl(context, url)
+            } else {
+                openCustomTab(context, url, themeMode, toolbarColor) || openUrl(context, url)
+            }
+            if (!opened) transientMessage = noBrowser
+        },
         onPlay = updateFromPlay,
         onIncludeDisabledAppsChange = viewModel::setIncludeDisabledApps,
         onThemeChange = viewModel::setThemeMode,
@@ -1324,13 +1336,33 @@ private fun UpdateItem(
                             )
                         }
                     )
-                    Text(
-                        text = stringResource(
-                            R.string.version_latest,
-                            displayVersion(update.newVersionName, versionFormat),
-                            update.newVersionCode
+                    val playUpdate = update.playUpdate
+                    if (playUpdate != null && update.apkMirrorUrl != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.version_source,
+                                stringResource(R.string.source_play),
+                                displayVersion(playUpdate.name, versionFormat),
+                                playUpdate.code
+                            )
                         )
-                    )
+                        Text(
+                            text = stringResource(
+                                R.string.version_source,
+                                stringResource(R.string.source_apkmirror),
+                                displayVersion(update.newVersionName, versionFormat),
+                                update.newVersionCode
+                            )
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(
+                                R.string.version_latest,
+                                displayVersion(update.newVersionName, versionFormat),
+                                update.newVersionCode
+                            )
+                        )
+                    }
                 }
                 FlexBox(
                     modifier = Modifier.fillMaxWidth(),
@@ -1618,6 +1650,26 @@ private fun askForNotifications(context: Context, activity: Activity?): Boolean 
 
 private fun openUrl(context: Context, url: String, packageName: String? = null): Boolean = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(packageName))
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+}
+
+private fun openCustomTab(context: Context, url: String, themeMode: ThemeMode, toolbarColor: Int): Boolean = try {
+    val colorScheme = when (themeMode) {
+        ThemeMode.System -> CustomTabsIntent.COLOR_SCHEME_SYSTEM
+        ThemeMode.Light -> CustomTabsIntent.COLOR_SCHEME_LIGHT
+        ThemeMode.Dark -> CustomTabsIntent.COLOR_SCHEME_DARK
+    }
+    val colors = CustomTabColorSchemeParams.Builder()
+        .setToolbarColor(toolbarColor)
+        .build()
+    CustomTabsIntent.Builder()
+        .setColorScheme(colorScheme)
+        .setDefaultColorSchemeParams(colors)
+        .setShowTitle(true)
+        .build()
+        .launchUrl(context, url.toUri())
     true
 } catch (_: ActivityNotFoundException) {
     false
