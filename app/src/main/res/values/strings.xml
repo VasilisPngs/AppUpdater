@@ -6,6 +6,7 @@
     <string name="update">Update</string>
     <string name="source_apkmirror" translatable="false">APKMirror</string>
     <string name="source_play" translatable="false">Google Play</string>
+    <string name="update_app_source">%1$s, %2$s</string>
     <string name="cancel">Cancel</string>
     <string name="appearance">Appearance</string>
     <string name="theme">Theme</string>

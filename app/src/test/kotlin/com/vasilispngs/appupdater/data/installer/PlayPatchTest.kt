@@ -3,8 +3,11 @@ package com.vasilispngs.appupdater.data.installer
 import com.aurora.gplayapi.model.AppFile
 import com.aurora.gplayapi.model.AppFilePatch
 import com.aurora.gplayapi.model.PatchFormat
+import com.vasilispngs.appupdater.data.model.Failure
+import com.vasilispngs.appupdater.data.model.FailureException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -94,6 +97,17 @@ class PlayPatchTest {
         assertNull(gdiff.patchBase(installed))
         assertNull(withoutUrl.patchBase(installed))
         assertNull(apk(NEW).patchBase(installed))
+    }
+
+    @Test
+    fun `falls back to the whole file only on stream or verification failures`() {
+        assertTrue(IOException().isPatchFailure())
+        assertTrue(EOFException().isPatchFailure())
+        assertTrue(FailureException(Failure.Unverified).isPatchFailure())
+        assertFalse(FailureException(Failure.Storage, IOException()).isPatchFailure())
+        assertFalse(FailureException(Failure.PlayUnavailable).isPatchFailure())
+        assertFalse(FailureException(Failure.Conflict).isPatchFailure())
+        assertFalse(Result.success(Unit).exceptionOrNull().isPatchFailure())
     }
 
     private fun installed(): File = folder.newFile().apply { writeBytes(OLD) }

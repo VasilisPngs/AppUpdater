@@ -71,8 +71,17 @@ class PlayInstaller(
             val apks = app + libraries.flatten()
             onSize(apks.sumOf { it.downloadSize(patched = it in bases) })
             val progress = Progress(apks.sumOf { it.size }.coerceAtLeast(1), onProgress)
-            libraries.forEach { files -> val _ = packageInstaller.install(sources(files, progress)).getOrThrow() }
-            val _ = packageInstaller.install(sources(app, progress, bases), preapproved, packageName = packageName).getOrThrow()
+            libraries.forEach { files ->
+                val _ = packageInstaller.install(sources(files, progress.batch(files.size))).getOrThrow()
+            }
+            val appBatch = progress.batch(app.size)
+            val attempt = packageInstaller.install(sources(app, appBatch, bases), preapproved, packageName = packageName)
+            if (bases.isNotEmpty() && attempt.exceptionOrNull().isPatchFailure()) {
+                onSize(apks.sumOf { it.downloadSize(patched = false) })
+                val _ = packageInstaller.install(sources(app, appBatch), packageName = packageName).getOrThrow()
+            } else {
+                val _ = attempt.getOrThrow()
+            }
             Result.success(Unit)
         } catch (exception: CancellationException) {
             preapproved?.let(packageInstaller::abandon)
@@ -83,15 +92,13 @@ class PlayInstaller(
         }
     }
 
-    private fun sources(apks: List<AppFile>, progress: Progress, bases: Map<AppFile, File> = emptyMap()): List<ApkSource> {
-        val batch = progress.batch(apks.size)
-        return apks.mapIndexed { index, apk ->
+    private fun sources(apks: List<AppFile>, batch: Progress.Batch, bases: Map<AppFile, File> = emptyMap()): List<ApkSource> =
+        apks.mapIndexed { index, apk ->
             ApkSource(apk.name, apk.size) {
                 if (index == 0) batch.reset()
                 apk.verified(bases[apk]?.let { apk.downloadPatched(it) } ?: apk.download()) { batch.advance(index, it) }
             }
         }
-    }
 
     private fun AppFile.downloadPatched(base: File): InputStream? = runCatching {
         val response = fetch(checkNotNull(patch).url, identity = true)
@@ -186,6 +193,9 @@ internal class Progress(private val totalBytes: Long, private val onProgress: (F
         const val PERCENT = 100
     }
 }
+
+internal fun Throwable?.isPatchFailure(): Boolean =
+    this is IOException || (this as? FailureException)?.failure == Failure.Unverified
 
 internal fun AppFile.patchBase(installed: File): File? {
     val patch = patch?.takeIf { it.format == PatchFormat.GZIPPED_BSDIFF.value && it.url.isNotEmpty() } ?: return null
