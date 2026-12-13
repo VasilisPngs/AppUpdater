@@ -4,7 +4,9 @@ import com.vasilispngs.appupdater.data.model.ApkMirrorApk
 import com.vasilispngs.appupdater.data.model.ApkMirrorApp
 import com.vasilispngs.appupdater.data.model.InstalledApp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ApkMirrorSelectorTest {
@@ -280,28 +282,123 @@ class ApkMirrorSelectorTest {
     }
 
     @Test
-    fun `skips Android Automotive builds on phones`() {
-        val release = release("2.0", apk(200, "app-2-0", capabilities = listOf("android.hardware.type.automotive")))
+    fun `skips Android Automotive required builds on phones while keeping optional Automotive apps`() {
+        val required = release("2.0", apk(200, "app-2-0", capabilities = listOf("android_automotive_required")))
+        val optional = release("162.0", apk(2016200159, "firefox-162-0", capabilities = listOf("android_automotive")))
 
-        assertNull(select(release, installed("1.9", 190)))
+        assertNull(select(required, installed("1.9", 190)))
+        assertEquals(2016200159L, select(optional, installed("161.0", 2016100159))?.apk?.versionCode)
     }
 
     @Test
     fun `skips APKMirror's desktop builds on phones`() {
-        val release = release("100.0.982605956", apk(2099000023, "youtube-desktop-100-0-982605956"))
+        val titled = release("100.0.982605956", apk(2099000023, "youtube-desktop-100-0-982605956"))
+        val capability = release("160.0.8195.35", apk(819503574, "chrome-160-0-8195-35", capabilities = listOf("desktop_required")))
 
-        assertNull(select(release.copy(name = "YouTube (Desktop)"), installed("21.42.248", 1561304986)))
-        assertEquals(2099000023L, select(release, installed("21.42.248", 1561304986))?.apk?.versionCode)
+        assertNull(select(titled.copy(name = "YouTube (Desktop)"), installed("21.42.248", 1561304986)))
+        assertNull(select(capability, installed("159.0.8154.58", 815405814)))
+        assertEquals(2099000023L, select(titled, installed("21.42.248", 1561304986))?.apk?.versionCode)
     }
 
     @Test
     fun `offers APKMirror's desktop builds on desktops`() {
-        val release = release("100.0.982605956", apk(2099000023, "youtube-desktop-100-0-982605956")).copy(name = "YouTube (Desktop)")
+        val titled = release("100.0.982605956", apk(2099000023, "youtube-desktop-100-0-982605956")).copy(name = "YouTube (Desktop)")
+        val capability = release("160.0.8195.35", apk(819503574, "chrome-160-0-8195-35", capabilities = listOf("desktop_required")))
 
         assertEquals(
             2099000023L,
-            desktop.select(release, installed("100.0.982000000", 2099000022), requiresTelevisionBuild = false)?.apk?.versionCode
+            desktop.select(titled, installed("100.0.982000000", 2099000022), requiresTelevisionBuild = false)?.apk?.versionCode
         )
+        assertEquals(
+            819503574L,
+            desktop.select(capability, installed("159.0.8154.58", 815405814), requiresTelevisionBuild = false)?.apk?.versionCode
+        )
+    }
+
+    @Test
+    fun `detects releases shadowed by another form factor when a newer version exists`() {
+        val chromeDesktop = release(
+            "160.0.8195.35",
+            apk(819503574, "chrome-160-0-8195-35", capabilities = listOf("desktop_required"))
+        ).copy(name = "Google Chrome (Desktop)")
+        val spotifyWear = release(
+            "9.2.8.2982",
+            apk(149442958, "spotify-wear-9-2-8-2982", capabilities = listOf("wear_standalone"))
+        )
+        val regular = release("2.0", apk(200, "app-2-0"))
+
+        assertTrue(phone.isFormFactorShadowed(chromeDesktop, installed("159.0.8154.58", 815405814), requiresTelevisionBuild = false))
+        assertFalse(phone.isFormFactorShadowed(chromeDesktop, installed("160.0.8195.35", 819503514), requiresTelevisionBuild = false))
+        assertTrue(phone.isFormFactorShadowed(spotifyWear, installed("9.2.0.100", 149000000), requiresTelevisionBuild = false))
+        assertFalse(phone.isFormFactorShadowed(regular, installed("1.9", 190), requiresTelevisionBuild = false))
+    }
+
+    @Test
+    fun `picks the best ABI and density across same-versionCode bundles with different minimum SDKs`() {
+        val youtube = release(
+            "21.49.128",
+            apk(1561319616, "youtube-21-49-128", minimumApi = 29, densities = listOf("nodpi")),
+            apk(1561319616, "youtube-21-49-128-2", minimumApi = 32, densities = listOf("120", "160", "240", "320", "480"))
+        )
+        val katniss = release(
+            "7.55.87+1041759172.19",
+            apk(15040672, "katniss-7-55-87", architectures = listOf("armeabi-v7a"), minimumApi = 32, capabilities = listOf("leanback")),
+            apk(
+                15040672,
+                "katniss-7-55-87-2",
+                architectures = listOf("arm64-v8a", "armeabi-v7a"),
+                minimumApi = 29,
+                capabilities = listOf("leanback")
+            )
+        )
+
+        assertEquals(1561319616L, select(youtube, installed("21.48.100", 1561000000, minSdk = 34))?.apk?.versionCode)
+        assertEquals(
+            29,
+            television.select(katniss, installed("7.54.00+1040000000.19", 15000000, minSdk = 32), requiresTelevisionBuild = true)
+                ?.apk?.minimumApi
+        )
+    }
+
+    @Test
+    fun `matches underscored Google Messages versions and keeps non-Samsung flavour`() {
+        val release = release(
+            "20261203_04_RC03",
+            apk(330909063, "messages-android_20261203_04_rc03-phone_dynamic"),
+            apk(330909100, "messages-android_20261203_04_rc03-phone-openbeta_dynamic"),
+            apk(330909900, "messages-android_20261203_04_rc03-phone_samsung_dynamic")
+        )
+
+        assertNull(select(release, installed("messages.android_20261203_04_RC03.phone_dynamic", 330909063)))
+        assertEquals(
+            330909063L,
+            select(release, installed("messages.android_20261203_04_RC00.phone_dynamic", 330909000))?.apk?.versionCode
+        )
+        assertEquals(
+            330909900L,
+            select(release, installed("messages.android_20261006_00_RC00.phone_samsung_dynamic", 325500900))?.apk?.versionCode
+        )
+    }
+
+    @Test
+    fun `prefers a universal build over a secondary 32-bit ABI on 64-bit devices`() {
+        val release = release(
+            "2.0",
+            apk(201, "app-2-0-arm32", architectures = listOf("armeabi-v7a")),
+            apk(200, "app-2-0-universal", architectures = listOf("universal"))
+        )
+
+        assertEquals(200L, select(release, installed("1.9", 190))?.apk?.versionCode)
+    }
+
+    @Test
+    fun `requires all signers to match for multi-signer apps`() {
+        val partial = release("2.0", apk(200, "app-2-0", sha256s = listOf(INSTALLED_KEY)))
+        val complete = release("2.0", apk(200, "app-2-0", sha256s = listOf(INSTALLED_KEY, OTHER_KEY)))
+        val multiSigned = installed("1.9", 190, sha256s = setOf(INSTALLED_KEY, OTHER_KEY))
+
+        assertNull(select(partial, multiSigned))
+        assertEquals(200L, select(complete, multiSigned)?.apk?.versionCode)
     }
 
     private fun select(release: ApkMirrorApp, installed: InstalledApp) = phone.select(release, installed, requiresTelevisionBuild = false)

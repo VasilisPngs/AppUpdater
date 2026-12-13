@@ -10,13 +10,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+data class ApkMirrorQuery(
+    val packageName: String,
+    val signature: String? = null,
+    val version: String? = null
+)
+
 class ApkMirrorClient(private val userAgent: String) {
 
-    fun appExists(packageNames: List<String>): List<ApkMirrorApp> {
-        val payload = JSONObject()
-            .put("pnames", JSONArray(packageNames))
-            .put("exclude", JSONArray(EXCLUDED_CHANNELS))
-            .toString()
+    fun appExists(queries: List<ApkMirrorQuery>): List<ApkMirrorApp> {
+        val payload = buildRequestBody(queries)
 
         val request = Request.Builder()
             .url(APP_EXISTS_URL)
@@ -31,6 +34,29 @@ class ApkMirrorClient(private val userAgent: String) {
         }
 
         return parseApps(JSONObject(body).optJSONArray("data"))
+    }
+
+    private fun buildRequestBody(queries: List<ApkMirrorQuery>): String {
+        val pnames = JSONArray().apply {
+            queries.forEach { query ->
+                if (query.signature == null && query.version == null) {
+                    put(query.packageName)
+                } else {
+                    put(
+                        JSONObject()
+                            .put("pname", query.packageName)
+                            .apply {
+                                query.signature?.let { put("signature", it) }
+                                query.version?.let { put("version", it) }
+                            }
+                    )
+                }
+            }
+        }
+        return JSONObject()
+            .put("pnames", pnames)
+            .put("exclude", JSONArray(EXCLUDED_CHANNELS))
+            .toString()
     }
 
     private fun parseApps(data: JSONArray?): List<ApkMirrorApp> {

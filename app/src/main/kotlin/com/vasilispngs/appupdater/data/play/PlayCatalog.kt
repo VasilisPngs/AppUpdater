@@ -45,7 +45,7 @@ class PlayCatalog(engine: Lazy<HttpEngine>, device: Lazy<DeviceProfile>) {
         }
 
     suspend fun delivers(packageName: String, versionCode: Long, offerType: Int, certificateHash: String?): Boolean = try {
-        files(packageName, versionCode, offerType, certificateHash).any { it.type == AppFile.Type.BASE }
+        files(packageName, versionCode, offerType, certificateHash).any { it.type == AppFile.Type.BASE && it.url.isNotEmpty() }
     } catch (exception: PlayException) {
         if (exception.isUnavailable) false else throw exception
     }
