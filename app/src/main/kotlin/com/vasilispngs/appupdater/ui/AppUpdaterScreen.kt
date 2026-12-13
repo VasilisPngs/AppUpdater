@@ -1262,11 +1262,10 @@ private fun UpdateItem(
         if (entry != null) cards.entries[packageName] = entry
         onDispose { cards.entries.remove(packageName) }
     }
-    val iconBitmap by produceState(AppIconCache.peek(app.packageName), app.packageName) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                AppIconCache.load(context, app.packageName, iconSizePx)
-            }
+    val iconBitmap by produceState(AppIconCache.peek(app.packageName, iconSizePx), app.packageName, iconSizePx) {
+        val cached = AppIconCache.peek(app.packageName, iconSizePx)
+        value = cached ?: withContext(Dispatchers.IO) {
+            AppIconCache.load(context, app.packageName, iconSizePx)
         }
     }
 
@@ -1345,7 +1344,7 @@ private fun UpdateItem(
                         SourceButton(
                             text = stringResource(R.string.update),
                             icon = R.drawable.ic_source_play,
-                            source = stringResource(R.string.source_play),
+                            source = stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_play)),
                             motion = motion,
                             busy = install != null,
                             progress = install?.progress,
@@ -1357,7 +1356,7 @@ private fun UpdateItem(
                         SourceButton(
                             text = stringResource(R.string.update),
                             icon = R.drawable.ic_source_apkmirror,
-                            source = stringResource(R.string.source_apkmirror),
+                            source = stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_apkmirror)),
                             motion = motion,
                             enabled = install == null,
                             onClick = { onApkMirror(url) },

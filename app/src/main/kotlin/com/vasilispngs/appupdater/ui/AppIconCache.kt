@@ -16,18 +16,21 @@ private val cacheBytes = (Runtime.getRuntime().maxMemory() / HEAP_FRACTION)
 
 internal object AppIconCache {
 
-    private val cache = object : LruCache<String, ImageBitmap>(cacheBytes) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * BYTES_PER_PIXEL
+    private class Entry(val sizePx: Int, val bitmap: ImageBitmap)
+
+    private val cache = object : LruCache<String, Entry>(cacheBytes) {
+        override fun sizeOf(key: String, value: Entry): Int = value.bitmap.width * value.bitmap.height * BYTES_PER_PIXEL
     }
 
-    fun peek(packageName: String): ImageBitmap? = cache[packageName]
+    fun peek(packageName: String, sizePx: Int): ImageBitmap? =
+        cache[packageName]?.takeIf { it.sizePx == sizePx }?.bitmap
 
     fun evict(packageName: String) {
         cache.remove(packageName)
     }
 
     fun load(context: Context, packageName: String, sizePx: Int): ImageBitmap? =
-        cache[packageName] ?: runCatching {
+        peek(packageName, sizePx) ?: runCatching {
             context.packageManager.getApplicationIcon(packageName).toBitmap(sizePx, sizePx).asImageBitmap()
-        }.getOrNull()?.also { cache.put(packageName, it) }
+        }.getOrNull()?.also { cache.put(packageName, Entry(sizePx, it)) }
 }
