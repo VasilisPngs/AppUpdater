@@ -119,10 +119,10 @@ class PlayUpdateService : JobService() {
             JobParameters.STOP_REASON_SYSTEM_PROCESSING
         )
 
-        internal fun jobId(packageName: String): Int =
+        private fun jobId(packageName: String): Int =
             JOB_ID_BASE + ((packageName.hashCode() and Int.MAX_VALUE) % JOB_ID_SPAN)
 
-        internal fun rateLimited(post: (Float?) -> Unit): (Float?) -> Unit {
+        private fun rateLimited(post: (Float?) -> Unit): (Float?) -> Unit {
             var posted = SystemClock.elapsedRealtime()
             return { progress ->
                 val now = SystemClock.elapsedRealtime()
@@ -142,7 +142,7 @@ class PlayUpdateService : JobService() {
                     .build()
             ) == JobScheduler.RESULT_SUCCESS
 
-        internal fun PlayUpdate.toExtras(): PersistableBundle = PersistableBundle().apply {
+        private fun PlayUpdate.toExtras(): PersistableBundle = PersistableBundle().apply {
             putString(PACKAGE_NAME, packageName)
             putString(APP_NAME, appName)
             putString(VERSION_NAME, versionName)
@@ -150,7 +150,7 @@ class PlayUpdateService : JobService() {
             putBoolean(LATEST, latest)
         }
 
-        internal fun PersistableBundle.toPlayUpdate(): PlayUpdate = PlayUpdate(
+        private fun PersistableBundle.toPlayUpdate(): PlayUpdate = PlayUpdate(
             packageName = getString(PACKAGE_NAME).orEmpty(),
             appName = getString(APP_NAME).orEmpty(),
             versionName = getString(VERSION_NAME).orEmpty(),

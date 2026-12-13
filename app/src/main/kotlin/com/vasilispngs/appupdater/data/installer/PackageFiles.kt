@@ -51,8 +51,8 @@ class PackageFiles(
         found += scan(internal, context.getString(R.string.internal_storage), ROOT_DEPTH)
         val storage = context.getSystemService(StorageManager::class.java)
         storage.storageVolumes.forEach { volume ->
-            if (volume.isRemovable && volume.state == Environment.MEDIA_MOUNTED) {
-                volume.directory?.let { found += scan(it, volume.getDescription(context), SUBFOLDER_DEPTH) }
+            if (volume.isRemovable && (volume.state == Environment.MEDIA_MOUNTED || volume.state == Environment.MEDIA_MOUNTED_READ_ONLY)) {
+                volume.directory?.takeIf(File::canRead)?.let { found += scan(it, volume.getDescription(context), SUBFOLDER_DEPTH) }
             }
         }
         found.distinctBy { it.uri }

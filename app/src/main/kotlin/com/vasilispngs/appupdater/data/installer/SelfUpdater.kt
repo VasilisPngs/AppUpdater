@@ -104,7 +104,9 @@ class SelfUpdater(
                     val assets = JSONObject(response.body.string()).getJSONArray("assets")
                     val asset = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name") == APK_NAME }
                         ?: throw IOException("No $APK_NAME in the release")
-                    val newer = Release(asset.getString("browser_download_url"), asset.getString("digest"))
+                    val digest = if (asset.isNull("digest")) "" else asset.getString("digest")
+                    if (!digest.startsWith("sha256:")) throw IOException("Missing digest for $APK_NAME")
+                    val newer = Release(asset.getString("browser_download_url"), digest)
                         .takeIf { it.digest != installed }
                     response.header(ETAG)?.let { etag = it }
                     nextCheckAt = nextCheckUntil(response)
