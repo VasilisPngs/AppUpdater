@@ -304,7 +304,7 @@ class AppUpdateRepository(
 
     private fun PackageInfo.toInstalledApp(televisionLaunchers: Set<String>): InstalledApp? {
         val appInfo = applicationInfo ?: return null
-        val history = signingInfo?.history().orEmpty().asList()
+        val history = signingInfo?.history().orEmpty()
         val signers = if (signingInfo?.hasMultipleSigners() == true) history else history.takeLast(1)
 
         return InstalledApp(
