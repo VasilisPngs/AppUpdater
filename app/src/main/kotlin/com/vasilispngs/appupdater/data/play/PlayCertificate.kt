@@ -16,5 +16,5 @@ internal fun PackageManager.playCertificateHash(packageName: String): String? = 
     Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 }.getOrNull()
 
-internal fun SigningInfo.history(): Array<Signature> =
-    (if (hasMultipleSigners()) apkContentsSigners else signingCertificateHistory).orEmpty()
+internal fun SigningInfo.history(): List<Signature> =
+    (if (hasMultipleSigners()) apkContentsSigners else signingCertificateHistory)?.asList().orEmpty()
