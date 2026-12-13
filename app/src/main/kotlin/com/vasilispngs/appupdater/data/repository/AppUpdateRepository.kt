@@ -235,7 +235,10 @@ class AppUpdateRepository(
             PlayDelivery(
                 updates = checks.map { (update, delivered) ->
                     if (delivered?.getOrNull() == true) {
-                        update.copy(playUpdate = PlayVersion(update.newVersionName, update.newVersionCode))
+                        update.copy(
+                            apkMirrorUrl = null,
+                            playUpdate = PlayVersion(update.newVersionName, update.newVersionCode)
+                        )
                     } else {
                         update
                     }

@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.icu.util.ULocale
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
@@ -23,6 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -51,6 +57,7 @@ class BundleInstaller(
                         archivedPackage(zip, archive, apkEntries)?.let { isSuggested(it.packageName, it.longVersionCode) } != true
                     packageInstaller.install(sources(zip, archive, apkEntries), requireUserAction = requireUserAction).getOrThrow()
                 }
+                val _ = deleteFromDownloads(uri, archive, label)
                 onState(context.packageManager.installedApp(packageName, label))
             } catch (exception: CancellationException) {
                 throw exception
@@ -205,6 +212,69 @@ class BundleInstaller(
         return name ?: uri.lastPathSegment.orEmpty()
     }
 
+    internal fun deleteFromDownloads(
+        uri: Uri,
+        archive: File,
+        displayName: String,
+        downloadsDir: File = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    ): Boolean = runCatching {
+        when (uri.scheme) {
+            ContentResolver.SCHEME_FILE -> {
+                val target = uri.toFile()
+                if (target.isInside(downloadsDir) && target.delete()) {
+                    MediaScannerConnection.scanFile(context, arrayOf(target.path), null, null)
+                    true
+                } else {
+                    false
+                }
+            }
+            ContentResolver.SCHEME_CONTENT -> {
+                if (isDownloadDocument(uri) && supportsDelete(uri) && DocumentsContract.deleteDocument(context.contentResolver, uri)) {
+                    true
+                } else {
+                    deleteMatchingDownload(archive, displayName, downloadsDir)
+                }
+            }
+            else -> false
+        }
+    }.getOrDefault(false)
+
+    private fun isDownloadDocument(uri: Uri): Boolean {
+        if (!DocumentsContract.isDocumentUri(context, uri)) return false
+        return when (uri.authority) {
+            DOWNLOADS_AUTHORITY -> true
+            EXTERNAL_STORAGE_AUTHORITY -> DocumentsContract.getDocumentId(uri)
+                .startsWith(PRIMARY_DOWNLOADS_PREFIX, ignoreCase = true)
+            else -> false
+        }
+    }
+
+    private fun supportsDelete(uri: Uri): Boolean =
+        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { cursor ->
+            cursor.moveToFirst() && (cursor.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
+        } == true
+
+    private fun deleteMatchingDownload(archive: File, displayName: String, downloadsDir: File): Boolean {
+        if (displayName.isBlank() || '/' in displayName || '\\' in displayName) return false
+        val candidate = File(downloadsDir, displayName)
+        if (!candidate.isFile || !candidate.isInside(downloadsDir)) return false
+        if (candidate.length() != archive.length() || !candidate.sameContent(archive)) return false
+        if (!candidate.delete()) return false
+        MediaScannerConnection.scanFile(context, arrayOf(candidate.path), null, null)
+        return true
+    }
+
+    private fun File.isInside(directory: File): Boolean =
+        canonicalFile.toPath().startsWith(directory.canonicalFile.toPath())
+
+    private fun File.sameContent(other: File): Boolean = sha256().contentEquals(other.sha256())
+
+    private fun File.sha256(): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(inputStream(), digest).use { val _ = it.transferTo(OutputStream.nullOutputStream()) }
+        return digest.digest()
+    }
+
     private companion object {
         const val APK_SUFFIX = ".apk"
         const val ARCHIVE_PREFIX = "bundle_"
@@ -216,6 +286,9 @@ class BundleInstaller(
         const val MASTER_SPLIT = "master"
         const val NO_DENSITY = "nodpi"
         const val FALLBACK_LANGUAGE = "en"
+        const val DOWNLOADS_AUTHORITY = "com.android.providers.downloads.documents"
+        const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+        const val PRIMARY_DOWNLOADS_PREFIX = "primary:Download/"
         val ABIS = setOf("armeabi", "armeabi_v7a", "arm64_v8a", "x86", "x86_64", "riscv64")
         val DENSITIES = mapOf(
             "ldpi" to DisplayMetrics.DENSITY_LOW,
