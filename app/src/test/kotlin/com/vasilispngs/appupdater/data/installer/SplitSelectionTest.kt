@@ -1,6 +1,9 @@
 package com.vasilispngs.appupdater.data.installer
 
+import com.vasilispngs.appupdater.data.model.Failure
+import com.vasilispngs.appupdater.data.model.FailureException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -110,6 +113,28 @@ class SplitSelectionTest {
         assertEquals(
             listOf("base-master.apk", "base-arm64_v8a.apk", "base-en.apk"),
             select("base-master.apk", "base-arm64_v8a.apk", "base-x86.apk", "base-en.apk", "base-de.apk")
+        )
+    }
+
+    @Test
+    fun `rejects a bundle whose ABI splits do not support this device`() {
+        val error = assertThrows(FailureException::class.java) {
+            select("base.apk", "split_config.armeabi_v7a.apk", "split_config.x86.apk")
+        }
+
+        assertEquals(Failure.Incompatible, error.failure)
+    }
+
+    @Test
+    @Config(qualifiers = "in-rID-xxhdpi")
+    fun `matches both legacy and modern Indonesian split codes`() {
+        assertEquals(
+            listOf("base.apk", "split_config.arm64_v8a.apk", "split_config.in.apk"),
+            select("base.apk", "split_config.arm64_v8a.apk", "split_config.in.apk", "split_config.en.apk")
+        )
+        assertEquals(
+            listOf("base.apk", "split_config.arm64_v8a.apk", "split_config.id.apk"),
+            select("base.apk", "split_config.arm64_v8a.apk", "split_config.id.apk", "split_config.en.apk")
         )
     }
 

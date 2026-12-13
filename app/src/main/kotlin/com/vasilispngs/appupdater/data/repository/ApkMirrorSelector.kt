@@ -9,6 +9,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.Locale
 
 internal class MirrorCandidate(val apk: ApkMirrorApk, val versionName: String, val publishedAt: Long?)
 
@@ -20,8 +21,15 @@ internal class ApkMirrorSelector(
     private val isAutomotive: Boolean,
     private val isDesktop: Boolean
 ) {
-    private val abis = abis.map(String::lowercase)
+    private val abis = abis.map { it.lowercase(Locale.ROOT) }
     private val densityBucket = DENSITY_BUCKETS.firstOrNull { it >= densityDpi } ?: DENSITY_BUCKETS.last()
+
+    fun isFormFactorShadowed(app: ApkMirrorApp, installed: InstalledApp, requiresTelevisionBuild: Boolean): Boolean {
+        if (app.versionName.isBlank() || !isStableRelease(app.versionName)) return false
+        if (isInstalledVersion(versionNumbers(app.versionName), versionNumbers(installed.versionName))) return false
+        if (!isDesktop && app.name.trim().endsWith(DESKTOP_APP, ignoreCase = true)) return true
+        return app.apks.isNotEmpty() && app.apks.none { matchesFormFactor(it, requiresTelevisionBuild) }
+    }
 
     fun select(app: ApkMirrorApp, installed: InstalledApp, requiresTelevisionBuild: Boolean): MirrorCandidate? {
         if (!isDesktop && app.name.trim().endsWith(DESKTOP_APP, ignoreCase = true)) return null
@@ -37,16 +45,26 @@ internal class ApkMirrorSelector(
             .filter { matchesFormFactor(it, requiresTelevisionBuild) }
             .filter { matchesSignature(it, installed) }
             .toList()
-        val families = builds.mapTo(sortedSetOf(), ApkMirrorApk::minimumApi)
-        val lowestFamily = families.firstOrNull() ?: return null
-        val family = when {
-            families.size == 1 || installed.minSdk < lowestFamily -> lowestFamily
-            installed.minSdk in families -> installed.minSdk
-            else -> return null
+        if (builds.isEmpty()) return null
+        val sdkFamilies = builds.groupBy(ApkMirrorApk::minimumApi)
+        val hasSeparateSdkFamilies = sdkFamilies.size > 1 &&
+            builds.groupBy(ApkMirrorApk::versionCode).values.all { group ->
+                group.map(ApkMirrorApk::minimumApi).distinct().size == 1
+            }
+        val candidates = if (hasSeparateSdkFamilies) {
+            val families = sdkFamilies.keys.toSortedSet()
+            val lowestFamily = families.first()
+            val family = when {
+                installed.minSdk < lowestFamily -> lowestFamily
+                installed.minSdk in families -> installed.minSdk
+                else -> return null
+            }
+            sdkFamilies.getValue(family)
+        } else {
+            builds
         }
-        val apk = builds
+        val apk = candidates
             .asSequence()
-            .filter { it.minimumApi == family }
             .filter { it.versionCode > installed.versionCode }
             .filter { abiRank(it) != UNSUPPORTED_ABI }
             .minWithOrNull(
@@ -55,6 +73,8 @@ internal class ApkMirrorSelector(
                     .thenByDescending { variantSuffix(it.versionCode, installed.versionCode) }
                     .thenBy(::densityRank)
                     .thenByDescending(ApkMirrorApk::versionCode)
+                    .thenByDescending { it.minimumApi == installed.minSdk }
+                    .thenByDescending(ApkMirrorApk::minimumApi)
             ) ?: return null
         return MirrorCandidate(
             apk = apk,
@@ -92,9 +112,13 @@ internal class ApkMirrorSelector(
     }
 
     private fun abiRank(apk: ApkMirrorApk): Int {
-        if (apk.architectures.isEmpty() || apk.architectures.any { it in UNIVERSAL_ARCHITECTURES }) return abis.size
+        if (apk.architectures.isEmpty() || apk.architectures.any { it in UNIVERSAL_ARCHITECTURES }) return UNIVERSAL_ABI_RANK
         return apk.architectures.minOf { architecture ->
-            abis.indexOf(architecture.lowercase()).takeIf { it >= 0 } ?: UNSUPPORTED_ABI
+            when (val index = abis.indexOf(architecture.lowercase(Locale.ROOT))) {
+                -1 -> UNSUPPORTED_ABI
+                0 -> PRIMARY_ABI_RANK
+                else -> index + 1
+            }
         }
     }
 
@@ -120,7 +144,8 @@ internal class ApkMirrorSelector(
 
     private fun matchesFormFactor(apk: ApkMirrorApk, requiresTelevisionBuild: Boolean): Boolean = when {
         WEAR_STANDALONE in apk.capabilities -> false
-        !isAutomotive && apk.capabilities.any { AUTOMOTIVE in it } -> false
+        !isAutomotive && AUTOMOTIVE_REQUIRED in apk.capabilities -> false
+        !isDesktop && DESKTOP_REQUIRED in apk.capabilities -> false
         requiresTelevisionBuild -> LEANBACK in apk.capabilities || LEANBACK_STANDALONE in apk.capabilities
         isTelevision -> true
         else -> LEANBACK_STANDALONE !in apk.capabilities
@@ -134,21 +159,31 @@ internal class ApkMirrorSelector(
 
     private fun matchesSignature(apk: ApkMirrorApk, installed: InstalledApp): Boolean = when {
         apk.signatureSha256s.isNotEmpty() && installed.signatureSha256s.isNotEmpty() ->
-            apk.signatureSha256s.any { it in installed.signatureSha256s }
+            installed.signatureSha256s.all { it in apk.signatureSha256s }
         apk.signatureSha1s.isNotEmpty() && installed.signatureSha1s.isNotEmpty() ->
-            apk.signatureSha1s.any { it in installed.signatureSha1s }
+            installed.signatureSha1s.all { it in apk.signatureSha1s }
         installed.signatureSha256s.isNotEmpty() || installed.signatureSha1s.isNotEmpty() -> false
         else -> true
     }
 
     private fun versionNumbers(version: String): List<String> = versionTokens(version).mapNotNull(::versionNumber)
 
-    private fun versionTokens(version: String): List<String> = version.lowercase().split(*VERSION_SEPARATORS)
+    private fun versionTokens(version: String): List<String> = version.lowercase(Locale.ROOT).split(*VERSION_SEPARATORS)
 
-    private fun versionNumber(token: String): String? = token
-        .removePrefix(VERSION_PREFIX)
-        .takeIf { it.firstOrNull()?.isDigit() == true }
-        ?.replaceFirst(LEADING_ZEROS, "")
+    private fun versionNumber(token: String): String? {
+        val candidate = token.removePrefix(VERSION_PREFIX)
+        val numeric = if (candidate.firstOrNull()?.isDigit() == true) {
+            candidate
+        } else {
+            val separator = candidate.indexOf('_')
+            if (separator > 0 && candidate.substring(0, separator).all(Char::isLetter)) {
+                candidate.substring(separator + 1)
+            } else {
+                return null
+            }
+        }
+        return numeric.takeIf { it.firstOrNull()?.isDigit() == true }?.replaceFirst(LEADING_ZEROS, "")
+    }
 
     private fun installedFlavour(versionName: String): String? {
         val tokens = versionTokens(versionName)
@@ -182,7 +217,7 @@ internal class ApkMirrorSelector(
         return if (start < 0) slug else tokens.subList(start, tokens.size).joinToString("-")
     }
 
-    private fun slugTokens(slug: String): List<String> = slug.lowercase().split('-')
+    private fun slugTokens(slug: String): List<String> = slug.lowercase(Locale.ROOT).split('-')
 
     private fun publishedAt(value: String): Long? {
         val text = value.trim().replace(' ', 'T')
@@ -199,6 +234,8 @@ internal class ApkMirrorSelector(
         const val NO_DENSITY = "nodpi"
         const val DPI_SUFFIX = "dpi"
         const val MAX_VERSION_NAME = 60
+        const val PRIMARY_ABI_RANK = 0
+        const val UNIVERSAL_ABI_RANK = 1
         const val UNSUPPORTED_ABI = Int.MAX_VALUE
         const val MATCHING_DENSITY_RANK = 0
         const val UNIVERSAL_DENSITY_RANK = 1
@@ -207,12 +244,13 @@ internal class ApkMirrorSelector(
         const val WEAR_STANDALONE = "wear_standalone"
         const val LEANBACK = "leanback"
         const val LEANBACK_STANDALONE = "leanback_standalone"
-        const val AUTOMOTIVE = "automotive"
+        const val AUTOMOTIVE_REQUIRED = "android_automotive_required"
+        const val DESKTOP_REQUIRED = "desktop_required"
         const val DESKTOP_APP = "(Desktop)"
         const val VERSION_PREFIX = "v"
         val LEADING_ZEROS = Regex("^0+(?=\\d)")
         val UNIVERSAL_ARCHITECTURES = setOf("universal", "noarch")
-        val VERSION_SEPARATORS = charArrayOf('.', '-', ' ', '(', ')', '[', ']')
+        val VERSION_SEPARATORS = charArrayOf('.', '-', '+', ' ', '(', ')', '[', ']')
         val NEUTRAL_TOKENS = setOf("android", "apk", "bundle", "download", "arm", "armeabi", "universal", "noarch", "nodpi")
         val DENSITY_BUCKETS = listOf(
             DisplayMetrics.DENSITY_LOW,

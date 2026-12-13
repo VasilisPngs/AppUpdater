@@ -11,9 +11,10 @@ internal fun PackageManager.playCertificateHash(packageName: String): String? = 
         packageName,
         PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
     ).signingInfo ?: return null
-    val digest = MessageDigest.getInstance("SHA-1").digest(signingInfo.history().last().toByteArray())
+    val signer = signingInfo.history().lastOrNull() ?: return null
+    val digest = MessageDigest.getInstance("SHA-1").digest(signer.toByteArray())
     Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 }.getOrNull()
 
 internal fun SigningInfo.history(): Array<Signature> =
-    if (hasMultipleSigners()) apkContentsSigners else signingCertificateHistory
+    (if (hasMultipleSigners()) apkContentsSigners else signingCertificateHistory).orEmpty()

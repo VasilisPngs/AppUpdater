@@ -109,7 +109,7 @@ class BundleInstaller(
                 qualifier in ABIS -> abis.getOrPut(qualifier, ::mutableListOf) += entry
                 qualifier in DENSITIES -> densities.getOrPut(qualifier, ::mutableListOf) += entry
                 LANGUAGE_PATTERN.matches(qualifier) && qualifier.substringBefore('_') in ISO_LANGUAGES ->
-                    languages.getOrPut(qualifier.substringBefore('_'), ::mutableListOf) += entry
+                    languages.getOrPut(normalizeLanguage(qualifier.substringBefore('_')), ::mutableListOf) += entry
                 else -> required += entry
             }
         }
@@ -136,7 +136,7 @@ class BundleInstaller(
     private fun pickAbi(abis: Map<String, List<ZipEntry>>): List<ZipEntry> {
         if (abis.isEmpty()) return emptyList()
         val supported = Build.SUPPORTED_ABIS.map { it.lowercase(Locale.ROOT).replace('-', '_') }
-        return supported.firstNotNullOfOrNull { abis[it] } ?: emptyList()
+        return supported.firstNotNullOfOrNull { abis[it] } ?: throw FailureException(Failure.Incompatible)
     }
 
     private fun pickDensity(densities: Map<String, List<ZipEntry>>): List<ZipEntry> {
@@ -153,10 +153,17 @@ class BundleInstaller(
         if (languages.isEmpty()) return emptyList()
         val locales = context.resources.configuration.locales
         val deviceLanguages = (0 until locales.size())
-            .map { locales.get(it).language.lowercase(Locale.ROOT) }
+            .map { normalizeLanguage(locales.get(it).language.lowercase(Locale.ROOT)) }
             .toSet()
         val matching = languages.filterKeys { it in deviceLanguages }.values.flatten()
         return matching.ifEmpty { languages[FALLBACK_LANGUAGE] ?: languages.values.flatten() }
+    }
+
+    private fun normalizeLanguage(code: String): String = when (code) {
+        "in" -> "id"
+        "iw" -> "he"
+        "ji" -> "yi"
+        else -> code
     }
 
     internal fun archivedPackage(zip: ZipFile, archive: File, apkEntries: List<ZipEntry> = apkEntries(zip)): PackageInfo? {

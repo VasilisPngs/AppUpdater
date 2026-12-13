@@ -10,6 +10,7 @@ import android.content.pm.Signature
 import android.os.Build
 import com.aurora.gplayapi.model.App
 import com.vasilispngs.appupdater.data.api.ApkMirrorClient
+import com.vasilispngs.appupdater.data.api.ApkMirrorQuery
 import com.vasilispngs.appupdater.data.appLabel
 import com.vasilispngs.appupdater.data.errorCode
 import com.vasilispngs.appupdater.data.model.ApkMirrorApp
@@ -113,24 +114,42 @@ class AppUpdateRepository(
         .mapTo(HashSet()) { it.activityInfo.packageName }
 
     suspend fun scanForUpdates(appsToCheck: List<InstalledApp>): ScanStatus = withContext(ioDispatcher) {
-        if (appsToCheck.isEmpty()) return@withContext ScanStatus.Success(emptyList())
+        val apps = appsToCheck.filterNot { it.packageName == context.packageName }
+        if (apps.isEmpty()) return@withContext ScanStatus.Success(emptyList())
 
-        val batches = appsToCheck.chunked(API_BATCH_SIZE)
+        val batches = apps.chunked(API_BATCH_SIZE)
         val (mirrorResults, playResult) = coroutineScope {
-            val play = async { attempt { playCatalog.lookup(appsToCheck.map(InstalledApp::packageName)) } }
+            val play = async { attempt { playCatalog.lookup(apps.map(InstalledApp::packageName)) } }
             val mirror = batches.map { batch ->
-                async { attempt { runInterruptible { client.appExists(batch.map(InstalledApp::packageName)) } } }
+                async { attempt { runInterruptible { client.appExists(batch.map { it.mirrorQuery() }) } } }
             }
             mirror.awaitAll() to play.await()
         }
 
         val mirrorApps = mirrorResults.mapNotNull(Result<List<ApkMirrorApp>>::getOrNull).flatten()
         val playApps = playResult.getOrNull().orEmpty()
-        val installedByPackage = appsToCheck.associateBy(InstalledApp::packageName)
-        val confirmation = confirmPlayUpdates(
-            playApps.filter { app -> installedByPackage[app.packageName]?.let { playUpdate(app, it) } != null }
-        )
-        val delivery = offerMirrorVersionsOnPlay(merge(appsToCheck, mirrorApps, playApps, confirmation), playApps)
+        val installedByPackage = apps.associateBy(InstalledApp::packageName)
+        val playByPackage = playApps.associateBy(App::packageName)
+        val shadowedQueries = mirrorApps.mapNotNull { mirrorApp ->
+            val installed = installedByPackage[mirrorApp.packageName] ?: return@mapNotNull null
+            val hasPlay = playByPackage[installed.packageName]?.let { matchesSignature(it, installed) } == true
+            val requiresTelevisionBuild = isTelevision && (installed.isTelevisionBuild || hasPlay)
+            if (selector.isFormFactorShadowed(mirrorApp, installed, requiresTelevisionBuild)) {
+                installed.mirrorQuery(version = mirrorApp.versionName)
+            } else {
+                null
+            }
+        }.distinct()
+        val (confirmation, recoveredMirrorApps) = coroutineScope {
+            val confirmed = async {
+                confirmPlayUpdates(
+                    playApps.filter { app -> installedByPackage[app.packageName]?.let { playUpdate(app, it) } != null }
+                )
+            }
+            val recovered = async { recoverMirrorReleases(shadowedQueries) }
+            confirmed.await() to recovered.await()
+        }
+        val delivery = offerMirrorVersionsOnPlay(merge(apps, mirrorApps + recoveredMirrorApps, playApps, confirmation), playApps)
         val updates = delivery.updates.sortedWith(NEWEST_FIRST)
 
         val problems = buildList {
@@ -143,13 +162,28 @@ class AppUpdateRepository(
             playResult.exceptionOrNull()?.let { add(ScanProblem.Play(it.playLookupFailure(), it.errorCode())) }
             val unchecked = confirmation.unconfirmed + delivery.unchecked
             if (unchecked.isNotEmpty()) {
-                val apps = unchecked.keys.map(packageManager::appLabel).sortedWith(String.CASE_INSENSITIVE_ORDER)
-                add(ScanProblem.PlayUnchecked(apps, unchecked.values.first().errorCode()))
+                val appLabels = unchecked.keys.map(packageManager::appLabel).sortedWith(String.CASE_INSENSITIVE_ORDER)
+                add(ScanProblem.PlayUnchecked(appLabels, unchecked.values.first().errorCode()))
             }
         }
 
         if (problems.isEmpty()) ScanStatus.Success(updates) else ScanStatus.Error(problems, updates)
     }
+
+    private suspend fun recoverMirrorReleases(queries: List<ApkMirrorQuery>): List<ApkMirrorApp> {
+        if (queries.isEmpty()) return emptyList()
+        return coroutineScope {
+            queries.chunked(API_BATCH_SIZE).map { batch ->
+                async { attempt { runInterruptible { client.appExists(batch) } }.getOrNull().orEmpty() }
+            }.awaitAll().flatten()
+        }
+    }
+
+    private fun InstalledApp.mirrorQuery(version: String? = null): ApkMirrorQuery = ApkMirrorQuery(
+        packageName = packageName,
+        signature = signatureSha256s.singleOrNull() ?: signatureSha1s.singleOrNull(),
+        version = version
+    )
 
     private inline fun <T> attempt(block: () -> T): Result<T> = try {
         Result.success(block())
