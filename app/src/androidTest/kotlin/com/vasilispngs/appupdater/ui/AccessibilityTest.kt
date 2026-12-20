@@ -120,6 +120,14 @@ class AccessibilityTest {
         checkLightAndDark()
     }
 
+    @Test
+    fun packagesLoading() {
+        show(loaded(), SelfUpdate.Idle, packages = null)
+
+        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        checkLightAndDark()
+    }
+
     private fun check(state: AppUpdaterUiState) {
         show(state, SelfUpdate.Idle)
         checkLightAndDark()
@@ -135,7 +143,7 @@ class AccessibilityTest {
     private fun show(
         state: AppUpdaterUiState,
         selfUpdate: SelfUpdate,
-        packages: List<PackageFile> = emptyList(),
+        packages: List<PackageFile>? = emptyList(),
         allFiles: Boolean = true
     ) {
         compose.setContent {

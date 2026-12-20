@@ -19,8 +19,10 @@ import com.vasilispngs.appupdater.data.model.InstalledApp
 import com.vasilispngs.appupdater.data.model.PlayInstall
 import com.vasilispngs.appupdater.data.model.SelfUpdate
 import com.vasilispngs.appupdater.data.model.ThemeMode
+import com.vasilispngs.appupdater.data.model.mergeScan
 import com.vasilispngs.appupdater.data.model.offersFromApkMirror
 import com.vasilispngs.appupdater.data.model.pending
+import com.vasilispngs.appupdater.data.model.visible
 import com.vasilispngs.appupdater.data.preferences.AppPreferences
 import com.vasilispngs.appupdater.data.repository.AppUpdateRepository
 import com.vasilispngs.appupdater.data.repository.ScanProblem
@@ -69,7 +71,11 @@ class AppUpdaterViewModel(
     private var started = false
     private var nextMessageId = 0L
     private var scanJob: Job? = null
+    private var fullScanJob: Job? = null
     private var packagesJob: Job? = null
+    private var rawUpdates: List<AppUpdateInfo> = emptyList()
+    private var scannedPackages: Set<String> = emptySet()
+    private val pendingAdditional = LinkedHashSet<String>()
 
     val uiState: StateFlow<AppUpdaterUiState> =
         combine(state, installs.bundles, installs.play, installs.confirmation) { state, bundles, play, confirmation ->
@@ -96,9 +102,14 @@ class AppUpdaterViewModel(
                 AppIconCache.evict(packageName)
                 val uninstalledIgnored = installedAppsLock.withLock {
                     val app = repository.getInstalledApp(packageName)
+                    val apps = state.value.installedApps.filterNot { it.packageName == packageName } + listOfNotNull(app)
+                    rawUpdates = rawUpdates.pending(apps)
+                    if (app == null) scannedPackages = scannedPackages - packageName
                     state.update { current ->
-                        val apps = current.installedApps.filterNot { it.packageName == packageName } + listOfNotNull(app)
-                        current.copy(installedApps = apps, updates = current.updates.pending(apps))
+                        current.copy(
+                            installedApps = apps,
+                            updates = rawUpdates.visible(apps, current.includeDisabledApps, current.ignoredPackages)
+                        )
                     }
                     app == null && packageName in state.value.ignoredPackages
                 }
@@ -118,20 +129,39 @@ class AppUpdaterViewModel(
             var previousInclude: Boolean? = null
             var previousIgnored: Set<String>? = null
             combine(preferences.includeDisabledApps, preferences.ignoredPackages, ::Pair).collect { (include, ignored) ->
-                val unignoredInstalled = previousIgnored.orEmpty().any { packageName ->
-                    packageName !in ignored && state.value.installedApps.any { it.packageName == packageName }
-                }
-                val shouldScan = previousInclude == null || include != previousInclude || unignoredInstalled
+                val isInitial = previousInclude == null
+                val includeEnabled = previousInclude == false && include
+                val unignored = previousIgnored.orEmpty() - ignored
                 previousInclude = include
                 previousIgnored = ignored
                 state.update { current ->
                     current.copy(
                         includeDisabledApps = include,
                         ignoredPackages = ignored,
-                        updates = current.updates.filterNot { it.packageName in ignored }
+                        updates = rawUpdates.visible(current.installedApps, include, ignored)
                     )
                 }
-                if (shouldScan) scanForUpdates()
+                if (isInitial) {
+                    scanForUpdates()
+                } else {
+                    val installed = state.value.installedApps
+                    val missing = buildList {
+                        unignored.forEach { packageName ->
+                            val app = installed.firstOrNull { it.packageName == packageName }
+                            if (app != null && (include || app.isEnabled) && packageName !in scannedPackages) {
+                                add(packageName)
+                            }
+                        }
+                        if (includeEnabled) {
+                            installed.forEach { app ->
+                                if (!app.isEnabled && app.packageName !in ignored && app.packageName !in scannedPackages) {
+                                    add(app.packageName)
+                                }
+                            }
+                        }
+                    }
+                    if (missing.isNotEmpty()) scanAdditional(missing)
+                }
             }
         }
     }
@@ -150,8 +180,9 @@ class AppUpdaterViewModel(
     }
 
     private fun scanForUpdates() {
+        pendingAdditional.clear()
         scanJob?.cancel()
-        scanJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             state.update { it.copy(scanning = true) }
             val apps = refreshInstalledApps()
             val includeDisabledApps = state.value.includeDisabledApps
@@ -159,21 +190,70 @@ class AppUpdaterViewModel(
             val appsToCheck = apps.filter { (includeDisabledApps || it.isEnabled) && it.packageName !in ignored }
 
             val status = repository.scanForUpdates(appsToCheck)
+            val found = when (status) {
+                is ScanStatus.Success -> status.updates
+                is ScanStatus.Error -> status.partialUpdates
+            }
+            scannedPackages = if (status is ScanStatus.Success) {
+                appsToCheck.mapTo(HashSet()) { it.packageName }
+            } else {
+                found.mapTo(HashSet()) { it.packageName }
+            }
+            rawUpdates = found
+            val problems = (status as? ScanStatus.Error)?.problems.orEmpty()
             state.update { current ->
-                when (status) {
-                    is ScanStatus.Success -> current.copy(
-                        scanning = false,
-                        loaded = true,
-                        problems = emptyList(),
-                        updates = status.updates.pending(current.installedApps).filterNot { it.packageName in current.ignoredPackages }
-                    )
-                    is ScanStatus.Error -> current.copy(
-                        scanning = false,
-                        loaded = true,
-                        problems = status.problems,
-                        updates = status.partialUpdates.pending(current.installedApps).filterNot { it.packageName in current.ignoredPackages }
-                    )
-                }
+                current.copy(
+                    scanning = false,
+                    loaded = true,
+                    problems = problems,
+                    updates = rawUpdates.visible(current.installedApps, current.includeDisabledApps, current.ignoredPackages)
+                )
+            }
+        }
+        scanJob = job
+        fullScanJob = job
+    }
+
+    private fun scanAdditional(packageNames: Collection<String>) {
+        pendingAdditional.addAll(packageNames)
+        if (fullScanJob?.isActive == true) {
+            scanForUpdates()
+            return
+        }
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            val targets = pendingAdditional.toSet()
+            val includeDisabledApps = state.value.includeDisabledApps
+            val ignored = state.value.ignoredPackages
+            val appsToCheck = state.value.installedApps.filter {
+                it.packageName in targets && (includeDisabledApps || it.isEnabled) && it.packageName !in ignored
+            }
+            if (appsToCheck.isEmpty()) {
+                pendingAdditional.removeAll(targets)
+                state.update { it.copy(scanning = false) }
+                return@launch
+            }
+            state.update { it.copy(scanning = true) }
+            val status = repository.scanForUpdates(appsToCheck)
+            val checked = appsToCheck.mapTo(HashSet()) { it.packageName }
+            val found = when (status) {
+                is ScanStatus.Success -> status.updates
+                is ScanStatus.Error -> status.partialUpdates
+            }
+            pendingAdditional.removeAll(checked)
+            scannedPackages = scannedPackages + if (status is ScanStatus.Success) {
+                checked
+            } else {
+                found.mapTo(HashSet()) { it.packageName }
+            }
+            rawUpdates = rawUpdates.mergeScan(checked, found)
+            state.update { current ->
+                current.copy(
+                    scanning = false,
+                    loaded = true,
+                    problems = if (status is ScanStatus.Error) (current.problems + status.problems).distinct() else current.problems,
+                    updates = rawUpdates.visible(current.installedApps, current.includeDisabledApps, current.ignoredPackages)
+                )
             }
         }
     }
@@ -185,7 +265,7 @@ class AppUpdaterViewModel(
         installs.installBundle(uri) { packageName, versionCode ->
             val current = state.value
             if (current.loaded) {
-                current.updates.offersFromApkMirror(packageName, versionCode)
+                rawUpdates.pending(current.installedApps).offersFromApkMirror(packageName, versionCode)
             } else {
                 val installed = repository.getInstalledApp(packageName)?.takeIf { it.versionCode < versionCode }
                 if (installed == null) {
@@ -242,7 +322,13 @@ class AppUpdaterViewModel(
 
     private suspend fun refreshInstalledApps(): List<InstalledApp> = installedAppsLock.withLock {
         val apps = repository.getInstalledApps()
-        state.update { current -> current.copy(installedApps = apps, updates = current.updates.pending(apps)) }
+        rawUpdates = rawUpdates.pending(apps)
+        state.update { current ->
+            current.copy(
+                installedApps = apps,
+                updates = rawUpdates.visible(apps, current.includeDisabledApps, current.ignoredPackages)
+            )
+        }
         apps
     }
 

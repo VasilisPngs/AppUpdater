@@ -18,6 +18,7 @@ import com.vasilispngs.appupdater.data.model.AppUpdateInfo
 import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.InstalledApp
+import com.vasilispngs.appupdater.data.model.NEWEST_FIRST
 import com.vasilispngs.appupdater.data.model.PlayVersion
 import com.vasilispngs.appupdater.data.play.PlayCatalog
 import com.vasilispngs.appupdater.data.play.history
@@ -340,8 +341,6 @@ class AppUpdateRepository(
         const val API_BATCH_SIZE = 100
         const val PACKAGE_SCHEME = "package"
         const val APKMIRROR_URL = "https://www.apkmirror.com"
-        val NEWEST_FIRST = compareByDescending<AppUpdateInfo> { it.publishedAt ?: Long.MIN_VALUE }
-            .thenBy { it.appName.lowercase(Locale.ROOT) }
         const val PACKAGE_FLAGS = PackageManager.GET_SIGNING_CERTIFICATES
         const val PLAY_CONFIRMATIONS = 4
     }
