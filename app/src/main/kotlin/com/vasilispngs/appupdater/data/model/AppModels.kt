@@ -1,5 +1,7 @@
 package com.vasilispngs.appupdater.data.model
 
+import java.util.Locale
+
 data class InstalledApp(
     val packageName: String,
     val versionName: String,
@@ -25,6 +27,9 @@ data class AppUpdateInfo(
 
 data class PlayVersion(val name: String, val code: Long, val paid: Boolean = false)
 
+internal val NEWEST_FIRST = compareByDescending<AppUpdateInfo> { it.publishedAt ?: Long.MIN_VALUE }
+    .thenBy { it.appName.lowercase(Locale.ROOT) }
+
 internal fun List<AppUpdateInfo>.pending(apps: List<InstalledApp>): List<AppUpdateInfo> {
     val versions = apps.associate { it.packageName to it.versionCode }
     return mapNotNull { update ->
@@ -35,6 +40,22 @@ internal fun List<AppUpdateInfo>.pending(apps: List<InstalledApp>): List<AppUpda
         if (play == update.playUpdate) update else update.copy(playUpdate = play)
     }
 }
+
+internal fun List<AppUpdateInfo>.visible(
+    apps: List<InstalledApp>,
+    includeDisabled: Boolean,
+    ignored: Set<String>
+): List<AppUpdateInfo> {
+    val eligible = apps.asSequence()
+        .filter { (includeDisabled || it.isEnabled) && it.packageName !in ignored }
+        .mapTo(HashSet()) { it.packageName }
+    return pending(apps).filter { it.packageName in eligible }
+}
+
+internal fun List<AppUpdateInfo>.mergeScan(
+    checkedPackages: Set<String>,
+    found: List<AppUpdateInfo>
+): List<AppUpdateInfo> = (filterNot { it.packageName in checkedPackages } + found).sortedWith(NEWEST_FIRST)
 
 internal fun List<AppUpdateInfo>.offersFromApkMirror(packageName: String, versionCode: Long): Boolean =
     any { it.packageName == packageName && it.apkMirrorUrl != null && it.newVersionCode == versionCode }

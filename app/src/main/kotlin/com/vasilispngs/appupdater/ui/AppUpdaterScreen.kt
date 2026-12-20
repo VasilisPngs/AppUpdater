@@ -182,6 +182,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
 import androidx.window.core.layout.WindowSizeClass
 import com.vasilispngs.appupdater.R
@@ -237,6 +238,7 @@ private const val INSTALL_TYPE = "install"
 private const val UPDATE_TYPE = "update"
 private const val PACKAGE_TYPE = "package"
 private const val IGNORED_TYPE = "ignored"
+private const val TAB_METADATA = "tab"
 
 @Serializable
 private sealed interface Screen : NavKey {
@@ -252,6 +254,10 @@ private sealed interface Screen : NavKey {
     @Serializable
     data object IgnoredApps : Screen
 }
+
+private fun Screen.tab(): Screen = if (this == Screen.Settings || this == Screen.IgnoredApps) Screen.Settings else Screen.Updates
+
+private fun <T : Any> Scene<T>.tab(): Any? = entries.lastOrNull()?.metadata?.get(TAB_METADATA)
 
 private class TopLevelItem(
     @StringRes val labelRes: Int,
@@ -458,7 +464,7 @@ internal fun AppUpdaterScreen(
 ) {
     val backStack = rememberSerializable(serializer = serializer()) { NavBackStack<Screen>(Screen.Updates) }
     val current = backStack.last()
-    val topLevel = if (current == Screen.Settings || current == Screen.IgnoredApps) Screen.Settings else Screen.Updates
+    val topLevel = current.tab()
     val updatesListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
     val packagesListState = rememberLazyListState()
@@ -476,7 +482,6 @@ internal fun AppUpdaterScreen(
     val inputModeManager = LocalInputModeManager.current
     val coroutineScope = rememberCoroutineScope()
     var themeDialog by rememberSaveable { mutableStateOf(false) }
-    var tabSwitch by remember { mutableStateOf(true) }
     val resources = LocalResources.current
 
     LaunchedEffect(selfUpdate, hasMessage) {
@@ -550,28 +555,18 @@ internal fun AppUpdaterScreen(
         Screen.Packages -> hasPackagesContent
         Screen.IgnoredApps -> hasIgnoredContent
     }
-    val goBack: () -> Unit = {
-        tabSwitch = current == Screen.Settings
-        backStack.removeLastOrNull()
-    }
+    val goBack: () -> Unit = { backStack.removeLastOrNull() }
     val openPackages: () -> Unit = {
-        if (backStack.last() != Screen.Packages) {
-            tabSwitch = false
-            backStack.add(Screen.Packages)
-        }
+        if (backStack.last() != Screen.Packages) backStack.add(Screen.Packages)
     }
     val openIgnoredApps: () -> Unit = {
-        if (backStack.last() != Screen.IgnoredApps) {
-            tabSwitch = false
-            backStack.add(Screen.IgnoredApps)
-        }
+        if (backStack.last() != Screen.IgnoredApps) backStack.add(Screen.IgnoredApps)
     }
     val pickBundle: () -> Unit = {
         if (onPickBundle != null) onPickBundle(openPackages) else openPackages()
     }
     val navigate: (Screen) -> Unit = { screen ->
         if (screen != current) {
-            tabSwitch = true
             backStack.subList(1, backStack.size).clear()
             if (screen != Screen.Updates) backStack.add(screen)
         } else {
@@ -858,19 +853,27 @@ internal fun AppUpdaterScreen(
             backStack = backStack,
             onBack = goBack,
             transitionSpec = {
-                if (tabSwitch) FadeThroughNavigationTransitions.transform() else HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                if (initialState.tab() != targetState.tab()) {
+                    FadeThroughNavigationTransitions.transform()
+                } else {
+                    HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                }
             },
             popTransitionSpec = {
-                if (tabSwitch) FadeThroughNavigationTransitions.transform() else HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                if (initialState.tab() != targetState.tab()) {
+                    FadeThroughNavigationTransitions.transform()
+                } else {
+                    HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                }
             },
             predictivePopTransformSpec = { backEvent ->
-                if (current == Screen.Settings) {
+                if (initialState.tab() != targetState.tab()) {
                     FadeThroughNavigationTransitions.predictiveBackTransform(backEvent, density)
                 } else {
                     HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(backEvent, density, scrimColor)
                 }
             }
-        ) { screen -> NavEntry(screen, content = content) }
+        ) { screen -> NavEntry(screen, metadata = mapOf(TAB_METADATA to screen.tab()), content = content) }
     }
 
     if (themeDialog) {
@@ -1354,13 +1357,19 @@ private fun IgnoredAppsView(
                         .animateItem(fade, placement, fade),
                     leadingContent = {
                         Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
-                            iconBitmap?.let { bitmap ->
-                                Image(
-                                    bitmap = bitmap,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(AppIconSize),
-                                    contentScale = ContentScale.Fit
-                                )
+                            CapturedAnimatedVisibility(
+                                visible = iconBitmap != null,
+                                enter = fadeIn(fade),
+                                exit = fadeOut(fade)
+                            ) {
+                                iconBitmap?.let { bitmap ->
+                                    Image(
+                                        bitmap = bitmap,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(AppIconSize),
+                                        contentScale = ContentScale.Fit
+                                    )
+                                }
                             }
                         }
                     },
@@ -1408,6 +1417,7 @@ private fun PackagesView(
     val motion = MaterialTheme.motionScheme
     val fade = motion.defaultEffectsSpec<Float>()
     val placement = motion.defaultSpatialSpec<IntOffset>()
+    val loading = allFiles && packages == null
 
     LaunchedEffect(allFiles, packages) {
         if (inputModeManager.inputMode == InputMode.Keyboard && ((!allFiles && onAllFiles != null) || !packages.isNullOrEmpty())) {
@@ -1415,66 +1425,67 @@ private fun PackagesView(
         }
     }
 
-    if (allFiles && packages == null) {
-        Box(
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(contentPadding),
-            contentAlignment = Alignment.Center
+                .nestedScroll(nestedScroll)
+                .focusRequester(focus)
+                .focusRestorer()
         ) {
-            LoadingIndicator()
-        }
-        return
-    }
-
-    LazyColumn(
-        state = listState,
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(nestedScroll)
-            .focusRequester(focus)
-            .focusRestorer()
-    ) {
-        if (!allFiles) {
-            item(key = ALL_FILES_KEY, contentType = ALL_FILES_KEY) {
-                AllFilesItem(
-                    onClick = onAllFiles,
-                    modifier = (if (onAllFiles != null) reveal.modifier else Modifier)
-                        .animateItem(fade, placement, fade)
-                )
-            }
-        } else if (packages.isNullOrEmpty()) {
-            item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
-                EmptyState(
-                    symbol = R.drawable.ic_apk_install,
-                    title = stringResource(R.string.no_packages),
-                    message = stringResource(R.string.no_packages_note),
-                    modifier = Modifier
-                        .heightIn(min = emptyMinHeight)
-                        .animateItem(fade, placement, fade)
-                )
-            }
-        } else {
-            itemsIndexed(packages, key = { _, file -> file.uri.toString() }, contentType = { _, _ -> PACKAGE_TYPE }) { index, file ->
-                val size = remember(context, file.size) { Formatter.formatShortFileSize(context, file.size) }
-                SegmentedListItem(
-                    onClick = { onSelect(file.uri) },
-                    shapes = ListItemDefaults.segmentedShapes(index, packages.size),
-                    colors = listItemColors(),
-                    modifier = (if (index == 0) reveal.modifier else Modifier)
-                        .animateItem(fade, placement, fade),
-                    leadingContent = {
-                        Icon(painter = painterResource(R.drawable.ic_apk_install), contentDescription = null)
-                    },
-                    supportingContent = {
-                        Text(text = stringResource(R.string.package_meta, file.location, size))
+            if (!allFiles) {
+                item(key = ALL_FILES_KEY, contentType = ALL_FILES_KEY) {
+                    AllFilesItem(
+                        onClick = onAllFiles,
+                        modifier = (if (onAllFiles != null) reveal.modifier else Modifier)
+                            .animateItem(fade, placement, fade)
+                    )
+                }
+            } else if (packages != null && packages.isEmpty()) {
+                item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
+                    EmptyState(
+                        symbol = R.drawable.ic_apk_install,
+                        title = stringResource(R.string.no_packages),
+                        message = stringResource(R.string.no_packages_note),
+                        modifier = Modifier
+                            .heightIn(min = emptyMinHeight)
+                            .animateItem(fade, placement, fade)
+                    )
+                }
+            } else if (!packages.isNullOrEmpty()) {
+                itemsIndexed(packages, key = { _, file -> file.uri.toString() }, contentType = { _, _ -> PACKAGE_TYPE }) { index, file ->
+                    val size = remember(context, file.size) { Formatter.formatShortFileSize(context, file.size) }
+                    SegmentedListItem(
+                        onClick = { onSelect(file.uri) },
+                        shapes = ListItemDefaults.segmentedShapes(index, packages.size),
+                        colors = listItemColors(),
+                        modifier = (if (index == 0) reveal.modifier else Modifier)
+                            .animateItem(fade, placement, fade),
+                        leadingContent = {
+                            Icon(painter = painterResource(R.drawable.ic_apk_install), contentDescription = null)
+                        },
+                        supportingContent = {
+                            Text(text = stringResource(R.string.package_meta, file.location, size))
+                        }
+                    ) {
+                        Text(text = file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                ) {
-                    Text(text = file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = loading,
+            enter = fadeIn(fade),
+            exit = fadeOut(fade),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(contentPadding)
+        ) {
+            LoadingIndicator()
         }
     }
 }
@@ -1622,7 +1633,7 @@ private fun UpdateItem(
         leadingContent = {
             val iconScale by animateFloatAsState(
                 targetValue = if (install == null) 1f else InstallingIconSize / AppIconSize,
-                animationSpec = motion.defaultSpatialSpec(),
+                animationSpec = motion.fastSpatialSpec(),
                 label = "icon"
             )
             Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
@@ -1640,18 +1651,24 @@ private fun UpdateItem(
                     )
                     CircularWavyProgressIndicator(progress = { if (progress == null) Float.NaN else animatedProgress })
                 }
-                iconBitmap?.let { bitmap ->
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(AppIconSize)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
-                        contentScale = ContentScale.Fit
-                    )
+                CapturedAnimatedVisibility(
+                    visible = iconBitmap != null,
+                    enter = fadeIn(motion.defaultEffectsSpec()),
+                    exit = fadeOut(motion.defaultEffectsSpec())
+                ) {
+                    iconBitmap?.let { bitmap ->
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(AppIconSize)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                },
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                 }
             }
         },
