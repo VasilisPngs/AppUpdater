@@ -90,7 +90,7 @@ class PackageFiles(
 
 private val PACKAGE_EXTENSIONS = setOf("apk", "apkm", "apks", "xapk")
 
-internal fun isPackageFile(name: String): Boolean =
+private fun isPackageFile(name: String): Boolean =
     name.substringAfterLast('.', "").lowercase(Locale.ROOT) in PACKAGE_EXTENSIONS
 
 internal fun Context.hasSystemFilePicker(): Boolean {

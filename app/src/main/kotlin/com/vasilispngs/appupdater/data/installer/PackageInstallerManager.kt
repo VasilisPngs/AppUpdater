@@ -192,14 +192,14 @@ class PackageInstallerManager(
         return context.getSystemService(StorageManager::class.java).getAllocatableBytes(volume ?: StorageManager.UUID_DEFAULT) >= size
     }
 
-    internal fun ownsUpdates(packageName: String): Boolean = try {
+    private fun ownsUpdates(packageName: String): Boolean = try {
         val source = context.packageManager.getInstallSourceInfo(packageName)
         (source.updateOwnerPackageName ?: source.installingPackageName) == context.packageName
     } catch (_: PackageManager.NameNotFoundException) {
         false
     }
 
-    internal fun preapprovalDetails(packageName: String): PackageInstaller.PreapprovalDetails {
+    private fun preapprovalDetails(packageName: String): PackageInstaller.PreapprovalDetails {
         val packageManager = context.packageManager
         val info = packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
         val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.app_icon_size)
@@ -211,14 +211,14 @@ class PackageInstallerManager(
             .build()
     }
 
-    internal fun preapproval(status: Intent, sessionId: Int): Preapproval =
+    private fun preapproval(status: Intent, sessionId: Int): Preapproval =
         when (status.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_SUCCESS -> Preapproval.Approved(sessionId)
             PackageInstaller.STATUS_FAILURE_ABORTED -> Preapproval.Declined
             else -> Preapproval.Skipped
         }
 
-    internal fun installResult(status: Intent): Result<String> =
+    private fun installResult(status: Intent): Result<String> =
         if (status.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) == PackageInstaller.STATUS_SUCCESS) {
             Result.success(status.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME).orEmpty())
         } else {
