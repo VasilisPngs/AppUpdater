@@ -22,15 +22,9 @@ import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.CapturedAnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -38,6 +32,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlexAlignItems
 import androidx.compose.foundation.layout.FlexBox
 import androidx.compose.foundation.layout.FlexJustifyContent
 import androidx.compose.foundation.layout.FlexWrap
@@ -232,14 +227,6 @@ private const val TABULAR_FIGURES = "tnum"
 private const val PLAY_STORE_PACKAGE = "com.android.vending"
 private const val PLAY_LISTING_URL = "https://play.google.com/store/apps/details?id="
 private const val EXPANDED_COLUMNS = 2
-private const val PREDICTIVE_BACK_EXIT_SCALE = 0.9f
-private const val PREDICTIVE_BACK_ENTER_SCALE = 1.1f
-private const val PREDICTIVE_BACK_FADE_THRESHOLD = 0.35f
-private val PredictiveBackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
-private val PredictiveBackExitFade = Easing { (PredictiveBackEasing.transform(it) / PREDICTIVE_BACK_FADE_THRESHOLD).coerceAtMost(1f) }
-private val PredictiveBackEnterFade = Easing {
-    ((PredictiveBackEasing.transform(it) - PREDICTIVE_BACK_FADE_THRESHOLD) / (1f - PREDICTIVE_BACK_FADE_THRESHOLD)).coerceAtLeast(0f)
-}
 private val DialogBlurRadius = 15.dp
 private const val BLURRED_SCRIM_ALPHA = 0.2f
 private const val NOTICE_KEY = "notice"
@@ -865,6 +852,8 @@ internal fun AppUpdaterScreen(
                 }
             }
         }
+        val density = LocalDensity.current
+        val scrimColor = HorizontalSharedAxisNavigationTransitions.scrimColor
         NavDisplay(
             backStack = backStack,
             onBack = goBack,
@@ -874,7 +863,13 @@ internal fun AppUpdaterScreen(
             popTransitionSpec = {
                 if (tabSwitch) FadeThroughNavigationTransitions.transform() else HorizontalSharedAxisNavigationTransitions.backwardTransform()
             },
-            predictivePopTransitionSpec = { predictiveBackTransition() }
+            predictivePopTransformSpec = { backEvent ->
+                if (current == Screen.Settings) {
+                    FadeThroughNavigationTransitions.predictiveBackTransform(backEvent, density)
+                } else {
+                    HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(backEvent, density, scrimColor)
+                }
+            }
         ) { screen -> NavEntry(screen, content = content) }
     }
 
@@ -924,10 +919,14 @@ private fun UpdatesView(
     val reveal = rememberTopReveal(listState, barState)
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val cards = remember(keyboard) { CardFocus() }
+    val playAllFocus = remember { FocusRequester() }
+    val playAllState = remember { object { var focused = false } }
     val installList = remember(installs) { installs.entries.toList() }
     val freePlayUpdates = remember(updates) { updates.map { it.second }.filter { it.playUpdate?.paid == false } }
     val idleFreePlay = remember(freePlayUpdates, playInstalls) { freePlayUpdates.filter { it.packageName !in playInstalls } }
     val showPlayAll = freePlayUpdates.size >= 2
+    val allActive = idleFreePlay.isEmpty()
+    val playAllWasFocused = playAllState.focused
     val rows = remember(updates, columns) { updates.chunked(columns) }
     val installStart = if (notice != null && updates.isNotEmpty()) 1 else 0
     val playAllIndex = installStart + installList.size
@@ -935,6 +934,17 @@ private fun UpdatesView(
 
     val previous = cards.keys
     val lost = cards.focused?.takeIf { key -> updates.none { it.first.packageName == key } }
+
+    LaunchedEffect(allActive) {
+        if (keyboard && showPlayAll && playAllWasFocused) playAllFocus.requestFocus()
+    }
+
+    LaunchedEffect(showPlayAll) {
+        if (keyboard && !showPlayAll && playAllWasFocused) {
+            val first = updates.firstOrNull()?.first?.packageName?.let(cards.entries::get)
+            if (first?.requestFocus() != true) exitFocus.requestFocus()
+        }
+    }
 
     LaunchedEffect(cards, updates) {
         if (!keyboard) return@LaunchedEffect
@@ -1017,16 +1027,19 @@ private fun UpdatesView(
 
             if (showPlayAll) {
                 item(key = PLAY_ALL_KEY, contentType = PLAY_ALL_KEY) {
+                    val playAllButtonModifier = reveal.modifier
+                        .focusRequester(playAllFocus)
+                        .onFocusChanged { playAllState.focused = it.isFocused }
                     SegmentedListItem(
                         shapes = ListItemDefaults.segmentedShapes(playAllIndex, updateStart + rows.size),
                         colors = listItemColors(),
                         modifier = Modifier.animateItem(fade, placement, fade),
                         trailingContent = {
-                            if (idleFreePlay.isNotEmpty()) {
+                            if (!allActive) {
                                 FilledTonalButton(
                                     onClick = onPlayAll,
                                     shapes = ButtonDefaults.shapes(),
-                                    modifier = reveal.modifier,
+                                    modifier = playAllButtonModifier,
                                     contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
                                 ) {
                                     Icon(
@@ -1041,7 +1054,7 @@ private fun UpdatesView(
                                 OutlinedButton(
                                     onClick = onCancelAllPlay,
                                     shapes = ButtonDefaults.shapes(),
-                                    modifier = reveal.modifier,
+                                    modifier = playAllButtonModifier,
                                     contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
                                 ) {
                                     Icon(
@@ -1569,12 +1582,18 @@ private fun UpdateItem(
     modifier: Modifier
 ) {
     val packageName = app.packageName
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val playFocus = remember { FocusRequester() }
     val apkMirrorFocus = remember { FocusRequester() }
     val entry = when {
         update.playUpdate != null -> playFocus
         update.apkMirrorUrl != null -> apkMirrorFocus
         else -> null
+    }
+    val active = install != null
+    val wasFocused = cards.focused == packageName
+    LaunchedEffect(active) {
+        if (keyboard && wasFocused && (active || update.playUpdate != null)) playFocus.requestFocus()
     }
     val cardModifier = remember(cards, packageName) {
         Modifier.onFocusChanged {
@@ -1684,6 +1703,7 @@ private fun UpdateItem(
                     modifier = Modifier.fillMaxWidth(),
                     config = {
                         wrap(FlexWrap.Wrap)
+                        alignItems(FlexAlignItems.Center)
                         justifyContent(FlexJustifyContent.End)
                         gap(SmallSpacing)
                     }
@@ -1876,10 +1896,6 @@ private fun dialogProperties() = DialogProperties(
     blurBehindRadius = DialogBlurRadius,
     scrimAlpha = if (LocalWindowInfo.current.isCrossWindowBlurEnabled) BLURRED_SCRIM_ALPHA else ScrimDefaults.color.alpha
 )
-
-private fun predictiveBackTransition() =
-    (fadeIn(tween(easing = PredictiveBackEnterFade)) + scaleIn(tween(easing = PredictiveBackEasing), PREDICTIVE_BACK_ENTER_SCALE))
-        .togetherWith(fadeOut(tween(easing = PredictiveBackExitFade)) + scaleOut(tween(easing = PredictiveBackEasing), PREDICTIVE_BACK_EXIT_SCALE))
 
 private class TopReveal(scope: CoroutineScope, listState: LazyListState, barState: TopAppBarState) {
     val modifier = Modifier.onFocusEvent { state ->

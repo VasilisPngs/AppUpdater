@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -87,8 +88,7 @@ class InstallRepository(
     }
 
     fun cancelAllPlayUpdates() {
-        val packages = playStates.value.keys.toList()
-        playStates.value = emptyMap()
+        val packages = playStates.getAndUpdate { emptyMap() }.keys
         packages.forEach { PlayUpdateService.cancel(context, it) }
     }
 
@@ -114,7 +114,9 @@ class InstallRepository(
                 null
             } else {
                 playInstaller.install(packageName, update.versionCode, (approval as? Preapproval.Approved)?.sessionId, onSize) { progress ->
-                    playStates.update { it + (packageName to PlayInstall(progress)) }
+                    playStates.update { current ->
+                        if (packageName in current) current + (packageName to PlayInstall(progress)) else current
+                    }
                     onProgress(progress)
                 }.fold(
                     onSuccess = {

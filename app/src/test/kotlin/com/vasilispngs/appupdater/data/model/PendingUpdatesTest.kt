@@ -1,8 +1,5 @@
-package com.vasilispngs.appupdater.ui
+package com.vasilispngs.appupdater.data.model
 
-import com.vasilispngs.appupdater.data.model.AppUpdateInfo
-import com.vasilispngs.appupdater.data.model.InstalledApp
-import com.vasilispngs.appupdater.data.model.PlayVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

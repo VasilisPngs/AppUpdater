@@ -19,6 +19,8 @@ import com.vasilispngs.appupdater.data.model.InstalledApp
 import com.vasilispngs.appupdater.data.model.PlayInstall
 import com.vasilispngs.appupdater.data.model.SelfUpdate
 import com.vasilispngs.appupdater.data.model.ThemeMode
+import com.vasilispngs.appupdater.data.model.offersFromApkMirror
+import com.vasilispngs.appupdater.data.model.pending
 import com.vasilispngs.appupdater.data.preferences.AppPreferences
 import com.vasilispngs.appupdater.data.repository.AppUpdateRepository
 import com.vasilispngs.appupdater.data.repository.ScanProblem
@@ -253,17 +255,3 @@ class AppUpdaterViewModel(
         }
     }
 }
-
-internal fun List<AppUpdateInfo>.pending(apps: List<InstalledApp>): List<AppUpdateInfo> {
-    val versions = apps.associate { it.packageName to it.versionCode }
-    return mapNotNull { update ->
-        val installed = versions[update.packageName] ?: return@mapNotNull null
-        if (update.newVersionCode <= installed) return@mapNotNull null
-        val play = update.playUpdate?.takeIf { it.code > installed }
-        if (play == null && update.apkMirrorUrl == null) return@mapNotNull null
-        if (play == update.playUpdate) update else update.copy(playUpdate = play)
-    }
-}
-
-internal fun List<AppUpdateInfo>.offersFromApkMirror(packageName: String, versionCode: Long): Boolean =
-    any { it.packageName == packageName && it.apkMirrorUrl != null && it.newVersionCode == versionCode }

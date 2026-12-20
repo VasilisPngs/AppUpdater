@@ -15,7 +15,9 @@ import com.vasilispngs.appupdater.data.play.playCertificateHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
 import java.io.BufferedInputStream
@@ -25,6 +27,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 
 class PlayInstaller(
@@ -42,6 +46,14 @@ class PlayInstaller(
         onSize: (Long) -> Unit,
         onProgress: (Float?) -> Unit
     ): Result<Unit> = withContext(ioDispatcher) {
+        val activeCalls = ConcurrentHashMap.newKeySet<Call>()
+        val cancelled = AtomicBoolean(false)
+        val onCancel = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                cancelled.set(true)
+                activeCalls.forEach(Call::cancel)
+            }
+        }
         try {
             onProgress(null)
             val details = catalog.details(packageName)
@@ -72,13 +84,13 @@ class PlayInstaller(
             onSize(apks.sumOf { it.downloadSize(patched = it in bases) })
             val progress = Progress(apks.sumOf { it.size }.coerceAtLeast(1), onProgress)
             libraries.forEach { files ->
-                val _ = packageInstaller.install(sources(files, progress.batch(files.size))).getOrThrow()
+                val _ = packageInstaller.install(sources(files, progress.batch(files.size), activeCalls, cancelled)).getOrThrow()
             }
             val appBatch = progress.batch(app.size)
-            val attempt = packageInstaller.install(sources(app, appBatch, bases), preapproved, packageName = packageName)
-            if (bases.isNotEmpty() && attempt.exceptionOrNull().isPatchFailure()) {
+            val attempt = packageInstaller.install(sources(app, appBatch, activeCalls, cancelled, bases), preapproved, packageName = packageName)
+            if (bases.isNotEmpty() && !cancelled.get() && attempt.exceptionOrNull().isPatchFailure()) {
                 onSize(apks.sumOf { it.downloadSize(patched = false) })
-                val _ = packageInstaller.install(sources(app, appBatch), packageName = packageName).getOrThrow()
+                val _ = packageInstaller.install(sources(app, appBatch, activeCalls, cancelled), packageName = packageName).getOrThrow()
             } else {
                 val _ = attempt.getOrThrow()
             }
@@ -89,40 +101,59 @@ class PlayInstaller(
         } catch (exception: Exception) {
             preapproved?.let(packageInstaller::abandon)
             Result.failure(exception)
+        } finally {
+            onCancel?.dispose()
+            activeCalls.clear()
         }
     }
 
-    private fun sources(apks: List<AppFile>, batch: Progress.Batch, bases: Map<AppFile, File> = emptyMap()): List<ApkSource> =
+    private fun sources(
+        apks: List<AppFile>,
+        batch: Progress.Batch,
+        activeCalls: MutableSet<Call>,
+        cancelled: AtomicBoolean,
+        bases: Map<AppFile, File> = emptyMap()
+    ): List<ApkSource> =
         apks.mapIndexed { index, apk ->
             ApkSource(apk.name, apk.size) {
                 if (index == 0) batch.reset()
-                apk.verified(bases[apk]?.let { apk.downloadPatched(it) } ?: apk.download()) { batch.advance(index, it) }
+                apk.verified(
+                    bases[apk]?.let { apk.downloadPatched(it, activeCalls, cancelled) } ?: apk.download(activeCalls, cancelled)
+                ) { batch.advance(index, it) }
             }
         }
 
-    private fun AppFile.downloadPatched(base: File): InputStream? = runCatching {
-        val response = fetch(checkNotNull(patch).url, identity = true)
+    private fun AppFile.downloadPatched(base: File, activeCalls: MutableSet<Call>, cancelled: AtomicBoolean): InputStream? = try {
+        val response = fetch(checkNotNull(patch).url, activeCalls, cancelled, identity = true)
         if (response.isSuccessful) {
             response.body.byteStream().gunzipped()?.rebuild(base)
         } else {
             response.close()
             null
         }
-    }.getOrNull()
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (_: Exception) {
+        if (cancelled.get()) throw CancellationException()
+        null
+    }
 
-    private fun AppFile.download(): InputStream {
+    private fun AppFile.download(activeCalls: MutableSet<Call>, cancelled: AtomicBoolean): InputStream {
         if (compressedUrl.isNotEmpty()) {
-            runCatching {
-                val response = fetch(compressedUrl, identity = true)
+            try {
+                val response = fetch(compressedUrl, activeCalls, cancelled, identity = true)
                 if (response.isSuccessful) {
-                    response.body.byteStream().gunzipped()
+                    response.body.byteStream().gunzipped()?.let { return it }
                 } else {
                     response.close()
-                    null
                 }
-            }.getOrNull()?.let { return it }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                if (cancelled.get()) throw CancellationException()
+            }
         }
-        val response = fetch(url)
+        val response = fetch(url, activeCalls, cancelled)
         if (!response.isSuccessful) {
             response.close()
             throw FailureException(Failure.PlayUnavailable, code = ErrorCode.Http(response.code))
@@ -130,10 +161,18 @@ class PlayInstaller(
         return response.body.byteStream()
     }
 
-    private fun fetch(url: String, identity: Boolean = false): Response =
-        SharedHttpClient.instance.newCall(
+    private fun fetch(url: String, activeCalls: MutableSet<Call>, cancelled: AtomicBoolean, identity: Boolean = false): Response {
+        if (cancelled.get()) throw CancellationException()
+        val call = SharedHttpClient.instance.newCall(
             Request.Builder().url(url).apply { if (identity) header("Accept-Encoding", "identity") }.build()
-        ).execute()
+        )
+        activeCalls.add(call)
+        if (cancelled.get()) {
+            call.cancel()
+            throw CancellationException()
+        }
+        return call.execute()
+    }
 
     private fun applicationInfo(packageName: String): ApplicationInfo? = try {
         packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
