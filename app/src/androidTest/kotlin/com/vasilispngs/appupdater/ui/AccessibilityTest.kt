@@ -48,7 +48,17 @@ class AccessibilityTest {
     @Test
     fun googlePlayDownload() {
         val firefox = entry("Firefox", play = true)
-        check(loaded(firefox, playInstalls = mapOf(firefox.first.packageName to PlayInstall(DOWNLOADED))))
+        val signal = entry("Signal", play = true)
+        check(
+            loaded(
+                firefox,
+                signal,
+                playInstalls = mapOf(
+                    firefox.first.packageName to PlayInstall(DOWNLOADED),
+                    signal.first.packageName to PlayInstall(null)
+                )
+            )
+        )
     }
 
     @Test
