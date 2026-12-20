@@ -13,6 +13,7 @@ import com.vasilispngs.appupdater.data.model.PlayInstall
 import com.vasilispngs.appupdater.data.model.PlayUpdate
 import com.vasilispngs.appupdater.data.model.installEvent
 import com.vasilispngs.appupdater.data.play.playUpdateFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -33,7 +34,9 @@ class InstallRepository(
 ) {
     private val pendingBundles = ConcurrentHashMap.newKeySet<String>()
     private val bundleStates = MutableStateFlow<Map<String, InstallState>>(emptyMap())
-    private val playStates = MutableStateFlow<Map<String, PlayInstall>>(emptyMap())
+    private val playStates = MutableStateFlow(
+        PlayUpdateService.pendingPackages(context).associateWith { PlayInstall(null) }
+    )
     private val finished = Channel<InstallEvent>(Channel.BUFFERED)
 
     val bundles: StateFlow<Map<String, InstallState>> = bundleStates.asStateFlow()
@@ -78,7 +81,31 @@ class InstallRepository(
         }
     }
 
-    suspend fun runPlayUpdate(update: PlayUpdate, onSize: (Long) -> Unit, onProgress: (Float?) -> Unit): InstallEvent? {
+    fun cancelPlayUpdate(packageName: String) {
+        playStates.update { it - packageName }
+        PlayUpdateService.cancel(context, packageName)
+    }
+
+    fun cancelAllPlayUpdates() {
+        val packages = playStates.value.keys.toList()
+        playStates.value = emptyMap()
+        packages.forEach { PlayUpdateService.cancel(context, it) }
+    }
+
+    internal fun markPlayPending(packageName: String) {
+        playStates.update { it + (packageName to PlayInstall(null)) }
+    }
+
+    internal fun clearPlayState(packageName: String) {
+        playStates.update { it - packageName }
+    }
+
+    suspend fun runPlayUpdate(
+        update: PlayUpdate,
+        isRetrying: () -> Boolean,
+        onSize: (Long) -> Unit,
+        onProgress: (Float?) -> Unit
+    ): InstallEvent? {
         val packageName = update.packageName
         playStates.update { it + (packageName to PlayInstall(null)) }
         val event = try {
@@ -96,9 +123,15 @@ class InstallRepository(
                     onFailure = { InstallEvent.Failed(it.playUpdateFailure(), it.errorCode()) }
                 )
             }
-        } finally {
-            playStates.update { it - packageName }
+        } catch (exception: CancellationException) {
+            if (isRetrying()) {
+                playStates.update { it + (packageName to PlayInstall(null)) }
+            } else {
+                playStates.update { it - packageName }
+            }
+            throw exception
         }
+        playStates.update { it - packageName }
         event?.let(::report)
         return event
     }

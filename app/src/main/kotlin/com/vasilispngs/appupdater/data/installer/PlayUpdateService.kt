@@ -24,12 +24,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class PlayUpdateService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val running = HashMap<Int, Job>()
+    private val retrying = ConcurrentHashMap.newKeySet<Int>()
 
     override fun onStartJob(params: JobParameters): Boolean {
+        retrying.remove(params.jobId)
         val update = params.extras.toPlayUpdate()
         val notifications = getSystemService(NotificationManager::class.java)
         createUpdatesChannel()
@@ -39,7 +43,8 @@ class PlayUpdateService : JobService() {
             try {
                 val event = (application as AppUpdaterApplication).container.installs.runPlayUpdate(
                     update,
-                    onSize = { updateEstimatedNetworkBytes(params, it, 0) },
+                    isRetrying = { params.jobId in retrying },
+                    onSize = { updateEstimatedNetworkBytes(params, it.coerceAtLeast(0), 0) },
                     onProgress = onProgress
                 )
                 event?.let { notifications.notify(update.packageName, RESULT_ID, result(update, it)) }
@@ -52,14 +57,21 @@ class PlayUpdateService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        val retry = params.stopReason in RETRYABLE_STOP_REASONS
+        if (retry) retrying.add(params.jobId)
         running.remove(params.jobId)?.cancel()
-        if (params.stopReason in RETRYABLE_STOP_REASONS) return true
+        val update = params.extras.toPlayUpdate()
+        val installs = (application as AppUpdaterApplication).container.installs
+        if (retry) {
+            installs.markPlayPending(update.packageName)
+            return true
+        }
+        installs.clearPlayState(update.packageName)
         if (params.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP &&
             params.stopReason != JobParameters.STOP_REASON_USER
         ) {
-            val update = params.extras.toPlayUpdate()
             val event = InstallEvent.Failed(Failure.NotInstalled, ErrorCode.Named("STOP_REASON_${params.stopReason}"))
-            (application as AppUpdaterApplication).container.installs.report(event)
+            installs.report(event)
             getSystemService(NotificationManager::class.java).notify(update.packageName, RESULT_ID, result(update, event))
         }
         return false
@@ -123,12 +135,17 @@ class PlayUpdateService : JobService() {
             JOB_ID_BASE + ((packageName.hashCode() and Int.MAX_VALUE) % JOB_ID_SPAN)
 
         private fun rateLimited(post: (Float?) -> Unit): (Float?) -> Unit {
-            var posted = SystemClock.elapsedRealtime()
+            val posted = AtomicLong(SystemClock.elapsedRealtime())
             return { progress ->
                 val now = SystemClock.elapsedRealtime()
-                if (progress == null || now - posted >= PROGRESS_INTERVAL_MILLIS) {
-                    posted = now
-                    post(progress)
+                if (progress == null) {
+                    posted.set(now)
+                    post(null)
+                } else {
+                    val last = posted.get()
+                    if (now - last >= PROGRESS_INTERVAL_MILLIS && posted.compareAndSet(last, now)) {
+                        post(progress)
+                    }
                 }
             }
         }
@@ -141,6 +158,18 @@ class PlayUpdateService : JobService() {
                     .setExtras(update.toExtras())
                     .build()
             ) == JobScheduler.RESULT_SUCCESS
+
+        internal fun cancel(context: Context, packageName: String) {
+            context.getSystemService(JobScheduler::class.java)?.cancel(jobId(packageName))
+        }
+
+        internal fun pendingPackages(context: Context): Set<String> =
+            context.getSystemService(JobScheduler::class.java)
+                ?.allPendingJobs
+                .orEmpty()
+                .filter { it.service.className == PlayUpdateService::class.java.name }
+                .mapNotNull { it.extras.getString(PACKAGE_NAME)?.takeIf(String::isNotEmpty) }
+                .toSet()
 
         private fun PlayUpdate.toExtras(): PersistableBundle = PersistableBundle().apply {
             putString(PACKAGE_NAME, packageName)

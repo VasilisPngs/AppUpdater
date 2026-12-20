@@ -89,10 +89,13 @@ class BundleInstaller(
         return archive to true
     }
 
-    private fun apkEntries(zip: ZipFile): List<ZipEntry> = zip.entries()
-        .asSequence()
-        .filter { !it.isDirectory && it.name.endsWith(APK_SUFFIX, ignoreCase = true) }
-        .toList()
+    internal fun apkEntries(zip: ZipFile): List<ZipEntry> {
+        if (zip.getEntry(ANDROID_MANIFEST) != null) return emptyList()
+        return zip.entries()
+            .asSequence()
+            .filter { !it.isDirectory && it.name.endsWith(APK_SUFFIX, ignoreCase = true) }
+            .toList()
+    }
 
     private fun sources(zip: ZipFile, archive: File, apkEntries: List<ZipEntry>): List<ApkSource> {
         if (apkEntries.isEmpty()) return listOf(ApkSource(BASE_APK, archive.length()) { archive.inputStream() })
@@ -276,6 +279,7 @@ class BundleInstaller(
     }
 
     private companion object {
+        const val ANDROID_MANIFEST = "AndroidManifest.xml"
         const val APK_SUFFIX = ".apk"
         const val ARCHIVE_PREFIX = "bundle_"
         const val BASE_APK = "base.apk"

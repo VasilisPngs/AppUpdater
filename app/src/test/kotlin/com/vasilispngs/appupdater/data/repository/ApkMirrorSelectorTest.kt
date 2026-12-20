@@ -181,6 +181,13 @@ class ApkMirrorSelectorTest {
     }
 
     @Test
+    fun `offers a release whose final number is only a short prefix of the installed token`() {
+        val stable = release("1.2.3", apk(125, "app-1-2-3"))
+
+        assertEquals(125L, select(stable, installed("1.2.3a", 123))?.apk?.versionCode)
+    }
+
+    @Test
     fun `skips an open beta build inside a stable release`() {
         val release = release(
             "20261013_00_RC00",
