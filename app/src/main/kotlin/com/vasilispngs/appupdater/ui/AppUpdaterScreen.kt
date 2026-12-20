@@ -1963,7 +1963,7 @@ internal fun InstallEvent.text(resources: Resources): String = when (this) {
 internal fun InstallEvent.FinishedFromPlay.latestOnPlay(resources: Resources): String =
     resources.getString(R.string.latest_on_play, displayVersion(versionName, resources.getString(R.string.version_number)))
 
-internal fun Failure.text(resources: Resources): String = when (this) {
+private fun Failure.text(resources: Resources): String = when (this) {
     Failure.Blocked -> resources.getString(R.string.install_failed_blocked)
     Failure.Conflict -> resources.getString(R.string.install_failed_conflict)
     Failure.Incompatible -> resources.getString(R.string.install_failed_incompatible)
@@ -1978,14 +1978,14 @@ internal fun Failure.text(resources: Resources): String = when (this) {
     Failure.Unverified -> resources.getString(R.string.play_unverified)
 }
 
-internal fun ScanProblem.text(resources: Resources): String = when (this) {
+private fun ScanProblem.text(resources: Resources): String = when (this) {
     is ScanProblem.ApkMirror -> resources.getString(R.string.apkmirror_failed)
     is ScanProblem.ApkMirrorPartial -> resources.getString(R.string.apkmirror_partial)
     is ScanProblem.Play -> failure.text(resources)
     is ScanProblem.PlayUnchecked -> resources.getQuantityString(R.plurals.play_unchecked, apps.size, apps.joinToString())
 }.withCode(code, resources)
 
-internal fun String.withCode(code: ErrorCode?, resources: Resources): String =
+private fun String.withCode(code: ErrorCode?, resources: Resources): String =
     code?.let { resources.getString(R.string.error_with_code, this, it.text(resources)) } ?: this
 
 private fun ErrorCode.text(resources: Resources): String = when (this) {

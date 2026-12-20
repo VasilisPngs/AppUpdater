@@ -207,7 +207,7 @@ class AppUpdateRepository(
         PlayConfirmation(
             apps = confirmed.toMap(),
             dates = confirmed.mapNotNull { (packageName, details) ->
-                playDate(details.updatedOn)?.let { packageName to it }
+                parsePlayDate(details.updatedOn)?.let { packageName to it }
             }.toMap(),
             unconfirmed = results.mapNotNull { (packageName, result) -> result.exceptionOrNull()?.let { packageName to it } }.toMap()
         )
@@ -305,8 +305,6 @@ class AppUpdateRepository(
         app.certificateSetList.any { set ->
             runCatching { Base64.getUrlDecoder().decode(set.certificateHash).toHexString() }.getOrNull() in installed.historySha1s
         }
-
-    private fun playDate(value: String): Long? = parsePlayDate(value)
 
     private fun PackageInfo.toInstalledApp(televisionLaunchers: Set<String>): InstalledApp? {
         val appInfo = applicationInfo ?: return null

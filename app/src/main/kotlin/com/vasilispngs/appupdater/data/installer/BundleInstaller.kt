@@ -176,7 +176,7 @@ class BundleInstaller(
         else -> code
     }
 
-    internal fun archivedPackage(zip: ZipFile, archive: File, apkEntries: List<ZipEntry> = apkEntries(zip)): PackageInfo? {
+    private fun archivedPackage(zip: ZipFile, archive: File, apkEntries: List<ZipEntry>): PackageInfo? {
         if (apkEntries.isEmpty()) return archivedPackage(archive)
         val splitNames = apkEntries.mapTo(HashSet()) { splitName(it.name) }
         val candidates = apkEntries
@@ -308,7 +308,7 @@ class BundleInstaller(
     }
 }
 
-internal fun IOException.bundleFailure(): Failure =
+private fun IOException.bundleFailure(): Failure =
     if ((cause as? ErrnoException)?.errno == OsConstants.ENOSPC) Failure.Storage else Failure.BadFile
 
 internal fun PackageManager.installedApp(packageName: String, fallbackName: String): InstallState.Success =
