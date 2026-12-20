@@ -15,6 +15,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 class BundleInstallerTest {
@@ -44,6 +47,23 @@ class BundleInstallerTest {
         }
 
         assertEquals(Failure.BadFile, exception.failure)
+    }
+
+    @Test
+    fun `treats an APK with nested APK assets as a single APK`() {
+        val apk = temp.newFile("app.apk")
+        ZipOutputStream(apk.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write(byteArrayOf(1))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("assets/companion.apk"))
+            zip.write(byteArrayOf(2))
+            zip.closeEntry()
+        }
+
+        ZipFile(apk).use { zip ->
+            assertTrue(installer.apkEntries(zip).isEmpty())
+        }
     }
 
     @Test

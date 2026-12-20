@@ -214,18 +214,20 @@ class AppUpdateRepository(
 
     private suspend fun offerMirrorVersionsOnPlay(updates: List<AppUpdateInfo>, playApps: List<App>): PlayDelivery =
         coroutineScope {
-            val offerTypes = playApps.associate { it.packageName to it.offerType }
+            val playByPackage = playApps.associateBy(App::packageName)
             val permits = Semaphore(PLAY_CONFIRMATIONS)
             val checks = updates.map { update ->
                 async {
-                    val offerType = offerTypes[update.packageName]
-                    if (update.apkMirrorUrl == null || !update.playAvailable || offerType == null) return@async update to null
+                    val play = playByPackage[update.packageName]
+                    if (update.apkMirrorUrl == null || !update.playAvailable || play == null || !play.isFree) {
+                        return@async update to null
+                    }
                     update to permits.withPermit {
                         attempt {
                             playCatalog.delivers(
                                 update.packageName,
                                 update.newVersionCode,
-                                offerType,
+                                play.offerType,
                                 packageManager.playCertificateHash(update.packageName)
                             )
                         }
@@ -237,7 +239,7 @@ class AppUpdateRepository(
                     if (delivered?.getOrNull() == true) {
                         update.copy(
                             apkMirrorUrl = null,
-                            playUpdate = PlayVersion(update.newVersionName, update.newVersionCode)
+                            playUpdate = PlayVersion(update.newVersionName, update.newVersionCode, paid = false)
                         )
                     } else {
                         update

@@ -67,7 +67,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -93,6 +92,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -169,7 +169,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -191,6 +190,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import androidx.window.core.layout.WindowSizeClass
 import com.vasilispngs.appupdater.R
+import com.vasilispngs.appupdater.data.appLabel
 import com.vasilispngs.appupdater.data.installer.PackageFile
 import com.vasilispngs.appupdater.data.installer.allFilesSettings
 import com.vasilispngs.appupdater.data.installer.hasSystemFilePicker
@@ -243,11 +243,13 @@ private val PredictiveBackEnterFade = Easing {
 private val DialogBlurRadius = 15.dp
 private const val BLURRED_SCRIM_ALPHA = 0.2f
 private const val NOTICE_KEY = "notice"
+private const val PLAY_ALL_KEY = "play-all"
 private const val EMPTY_KEY = "empty"
 private const val ALL_FILES_KEY = "all-files"
 private const val INSTALL_TYPE = "install"
 private const val UPDATE_TYPE = "update"
 private const val PACKAGE_TYPE = "package"
+private const val IGNORED_TYPE = "ignored"
 
 @Serializable
 private sealed interface Screen : NavKey {
@@ -259,6 +261,9 @@ private sealed interface Screen : NavKey {
 
     @Serializable
     data object Packages : Screen
+
+    @Serializable
+    data object IgnoredApps : Screen
 }
 
 private class TopLevelItem(
@@ -298,9 +303,17 @@ fun AppUpdaterScreen(
     }
     val activity = LocalActivity.current
     var pendingPlay by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPlayAll by rememberSaveable { mutableStateOf(false) }
+    var pendingSelfUpdate by rememberSaveable { mutableStateOf(false) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        uiState.updates.firstOrNull { it.packageName == pendingPlay }?.let(viewModel::updateFromPlay)
+        pendingPlay?.let { packageName ->
+            uiState.updates.firstOrNull { it.packageName == packageName }?.let(viewModel::updateFromPlay)
+        }
+        if (pendingPlayAll) viewModel.updateAllFromPlay()
+        if (pendingSelfUpdate) viewModel.updateApp()
         pendingPlay = null
+        pendingPlayAll = false
+        pendingSelfUpdate = false
     }
     val resources = LocalResources.current
     val noBrowser = stringResource(R.string.no_browser)
@@ -310,6 +323,7 @@ fun AppUpdaterScreen(
     val allFilesSettings = remember(context) { context.allFilesSettings() }
     var allFiles by remember { mutableStateOf(Environment.isExternalStorageManager()) }
     var transientMessage by remember { mutableStateOf<String?>(null) }
+    var ignoredNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
     val updateFromPlay: (AppUpdateInfo) -> Unit = { update ->
         when {
             update.playUpdate?.paid == true -> {
@@ -321,6 +335,22 @@ fun AppUpdaterScreen(
                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             else -> viewModel.updateFromPlay(update)
+        }
+    }
+    val updateAllFromPlay = {
+        if (askForNotifications(context, activity)) {
+            pendingPlayAll = true
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.updateAllFromPlay()
+        }
+    }
+    val updateApp = {
+        if (askForNotifications(context, activity)) {
+            pendingSelfUpdate = true
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.updateApp()
         }
     }
     val onPickBundle: ((() -> Unit) -> Unit)? = if (systemPicker) {
@@ -344,6 +374,17 @@ fun AppUpdaterScreen(
         LaunchedEffect(message) {
             snackbarHostState.showSnackbar(message)
             transientMessage = null
+        }
+    }
+
+    ignoredNotice?.let { (packageName, appName) ->
+        LaunchedEffect(packageName) {
+            val result = snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.ignored_app_message, appName),
+                actionLabel = resources.getString(R.string.undo)
+            )
+            if (result == SnackbarResult.ActionPerformed) viewModel.unignorePackage(packageName)
+            ignoredNotice = null
         }
     }
 
@@ -376,11 +417,19 @@ fun AppUpdaterScreen(
             if (!opened) transientMessage = noBrowser
         },
         onPlay = updateFromPlay,
+        onPlayAll = updateAllFromPlay,
+        onCancelPlay = viewModel::cancelPlayUpdate,
+        onCancelAllPlay = viewModel::cancelAllPlayUpdates,
+        onIgnore = { packageName, appName ->
+            viewModel.ignorePackage(packageName)
+            ignoredNotice = packageName to appName
+        },
+        onUnignore = viewModel::unignorePackage,
         onIncludeDisabledAppsChange = viewModel::setIncludeDisabledApps,
         onThemeChange = viewModel::setThemeMode,
         selfUpdate = selfUpdate,
-        onUpdateApp = viewModel::updateApp,
-        hasMessage = uiState.messages.isNotEmpty() || transientMessage != null,
+        onUpdateApp = updateApp,
+        hasMessage = uiState.messages.isNotEmpty() || transientMessage != null || ignoredNotice != null,
         packages = packages,
         allFiles = allFiles,
         onAllFiles = allFilesSettings?.let { intent -> { val _ = runCatching { context.startActivity(intent) } } },
@@ -405,6 +454,11 @@ internal fun AppUpdaterScreen(
     onThemeChange: (ThemeMode) -> Unit,
     selfUpdate: SelfUpdate,
     onUpdateApp: () -> Unit,
+    onPlayAll: () -> Unit = {},
+    onCancelPlay: (String) -> Unit = {},
+    onCancelAllPlay: () -> Unit = {},
+    onIgnore: (String, String) -> Unit = { _, _ -> },
+    onUnignore: (String) -> Unit = {},
     hasMessage: Boolean = false,
     packages: List<PackageFile>? = emptyList(),
     allFiles: Boolean = true,
@@ -417,16 +471,19 @@ internal fun AppUpdaterScreen(
 ) {
     val backStack = rememberSerializable(serializer = serializer()) { NavBackStack<Screen>(Screen.Updates) }
     val current = backStack.last()
-    val topLevel = if (current == Screen.Settings) Screen.Settings else Screen.Updates
+    val topLevel = if (current == Screen.Settings || current == Screen.IgnoredApps) Screen.Settings else Screen.Updates
     val updatesListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
     val packagesListState = rememberLazyListState()
+    val ignoredListState = rememberLazyListState()
     val updatesBarState = rememberTopAppBarState()
     val settingsBarState = rememberTopAppBarState()
     val packagesBarState = rememberTopAppBarState()
+    val ignoredBarState = rememberTopAppBarState()
     val updatesFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
     val packagesFocus = remember { FocusRequester() }
+    val ignoredFocus = remember { FocusRequester() }
     val navigationFocus = remember { FocusRequester() }
     val snackbarFocus = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
@@ -467,8 +524,12 @@ internal fun AppUpdaterScreen(
             installedByPackage[update.packageName]?.let { it to update }
         }
     }
+    val ignoredApps = remember(uiState.installedApps, uiState.ignoredPackages) {
+        uiState.installedApps.filter { it.packageName in uiState.ignoredPackages }
+    }
     val hasUpdatesContent = updates.isNotEmpty() || (uiState.loaded && uiState.problems.isNotEmpty())
     val hasPackagesContent = (!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty())
+    val hasIgnoredContent = ignoredApps.isNotEmpty()
     val snackbarAction = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
 
     LaunchedEffect(uiState.loaded) {
@@ -482,21 +543,25 @@ internal fun AppUpdaterScreen(
         Screen.Updates -> updatesListState
         Screen.Settings -> settingsListState
         Screen.Packages -> packagesListState
+        Screen.IgnoredApps -> ignoredListState
     }
     val activeBarState = when (current) {
         Screen.Updates -> updatesBarState
         Screen.Settings -> settingsBarState
         Screen.Packages -> packagesBarState
+        Screen.IgnoredApps -> ignoredBarState
     }
     val activeFocus = when (current) {
         Screen.Updates -> updatesFocus
         Screen.Settings -> settingsFocus
         Screen.Packages -> packagesFocus
+        Screen.IgnoredApps -> ignoredFocus
     }
     val activeContent = when (current) {
         Screen.Updates -> hasUpdatesContent
         Screen.Settings -> true
         Screen.Packages -> hasPackagesContent
+        Screen.IgnoredApps -> hasIgnoredContent
     }
     val goBack: () -> Unit = {
         tabSwitch = current == Screen.Settings
@@ -506,6 +571,12 @@ internal fun AppUpdaterScreen(
         if (backStack.last() != Screen.Packages) {
             tabSwitch = false
             backStack.add(Screen.Packages)
+        }
+    }
+    val openIgnoredApps: () -> Unit = {
+        if (backStack.last() != Screen.IgnoredApps) {
+            tabSwitch = false
+            backStack.add(Screen.IgnoredApps)
         }
     }
     val pickBundle: () -> Unit = {
@@ -606,11 +677,13 @@ internal fun AppUpdaterScreen(
                     Screen.Updates -> updatesListState
                     Screen.Settings -> settingsListState
                     Screen.Packages -> packagesListState
+                    Screen.IgnoredApps -> ignoredListState
                 },
                 state = when (screen) {
                     Screen.Updates -> updatesBarState
                     Screen.Settings -> settingsBarState
                     Screen.Packages -> packagesBarState
+                    Screen.IgnoredApps -> ignoredBarState
                 }
             )
             val listColumns = if (screen == Screen.Updates) columns else 1
@@ -633,6 +706,11 @@ internal fun AppUpdaterScreen(
                     snackbarAction -> snackbarFocus
                     else -> FocusRequester.Default
                 }
+                val ignoredDown = when {
+                    hasIgnoredContent -> ignoredFocus
+                    snackbarAction -> snackbarFocus
+                    else -> FocusRequester.Default
+                }
                 Scaffold(
                     topBar = {
                         TopAppBar(
@@ -641,16 +719,19 @@ internal fun AppUpdaterScreen(
                                     Screen.Updates -> R.string.updates
                                     Screen.Settings -> R.string.settings
                                     Screen.Packages -> R.string.install_bundle
+                                    Screen.IgnoredApps -> R.string.ignored_apps
                                 }
                                 Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
                             navigationIcon = {
-                                if (screen == Screen.Packages) {
+                                if (screen == Screen.Packages || screen == Screen.IgnoredApps) {
                                     BarAction(
                                         icon = R.drawable.ic_arrow_back,
                                         label = stringResource(R.string.back),
                                         onClick = goBack,
-                                        modifier = Modifier.focusProperties { down = packagesDown }
+                                        modifier = Modifier.focusProperties {
+                                            down = if (screen == Screen.Packages) packagesDown else ignoredDown
+                                        }
                                     )
                                 }
                             },
@@ -679,7 +760,7 @@ internal fun AppUpdaterScreen(
                                             modifier = Modifier.focusProperties { down = packagesDown }
                                         )
                                     }
-                                    Screen.Settings -> Unit
+                                    Screen.Settings, Screen.IgnoredApps -> Unit
                                 }
                             },
                             windowInsets = TopAppBarDefaults.windowInsets.add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
@@ -730,6 +811,10 @@ internal fun AppUpdaterScreen(
                                 playInstalls = uiState.playInstalls,
                                 onApkMirror = onApkMirror,
                                 onPlay = onPlay,
+                                onPlayAll = onPlayAll,
+                                onCancelPlay = onCancelPlay,
+                                onCancelAllPlay = onCancelAllPlay,
+                                onIgnore = onIgnore,
                                 onRefresh = onRefresh,
                                 columns = columns
                             )
@@ -741,8 +826,21 @@ internal fun AppUpdaterScreen(
                                 contentPadding = contentPadding,
                                 themeMode = themeMode,
                                 includeDisabledApps = uiState.includeDisabledApps,
+                                ignoredAppsCount = ignoredApps.size,
                                 onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
+                                onIgnoredApps = openIgnoredApps,
                                 onTheme = { themeDialog = true }
+                            )
+                            Screen.IgnoredApps -> IgnoredAppsView(
+                                listState = ignoredListState,
+                                barState = ignoredBarState,
+                                nestedScroll = scrollBehavior.nestedScrollConnection,
+                                focus = ignoredFocus,
+                                exitFocus = navigationFocus,
+                                contentPadding = contentPadding,
+                                emptyMinHeight = emptyMinHeight,
+                                ignoredApps = ignoredApps,
+                                onUnignore = onUnignore
                             )
                             Screen.Packages -> PackagesView(
                                 listState = packagesListState,
@@ -810,6 +908,10 @@ private fun UpdatesView(
     playInstalls: Map<String, PlayInstall>,
     onApkMirror: (String) -> Unit,
     onPlay: (AppUpdateInfo) -> Unit,
+    onPlayAll: () -> Unit,
+    onCancelPlay: (String) -> Unit,
+    onCancelAllPlay: () -> Unit,
+    onIgnore: (String, String) -> Unit,
     onRefresh: () -> Unit,
     columns: Int
 ) {
@@ -823,9 +925,13 @@ private fun UpdatesView(
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val cards = remember(keyboard) { CardFocus() }
     val installList = remember(installs) { installs.entries.toList() }
+    val freePlayUpdates = remember(updates) { updates.map { it.second }.filter { it.playUpdate?.paid == false } }
+    val idleFreePlay = remember(freePlayUpdates, playInstalls) { freePlayUpdates.filter { it.packageName !in playInstalls } }
+    val showPlayAll = freePlayUpdates.size >= 2
     val rows = remember(updates, columns) { updates.chunked(columns) }
     val installStart = if (notice != null && updates.isNotEmpty()) 1 else 0
-    val updateStart = installStart + installList.size
+    val playAllIndex = installStart + installList.size
+    val updateStart = playAllIndex + if (showPlayAll) 1 else 0
 
     val previous = cards.keys
     val lost = cards.focused?.takeIf { key -> updates.none { it.first.packageName == key } }
@@ -909,6 +1015,55 @@ private fun UpdatesView(
                 }
             }
 
+            if (showPlayAll) {
+                item(key = PLAY_ALL_KEY, contentType = PLAY_ALL_KEY) {
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(playAllIndex, updateStart + rows.size),
+                        colors = listItemColors(),
+                        modifier = Modifier.animateItem(fade, placement, fade),
+                        trailingContent = {
+                            if (idleFreePlay.isNotEmpty()) {
+                                FilledTonalButton(
+                                    onClick = onPlayAll,
+                                    shapes = ButtonDefaults.shapes(),
+                                    modifier = reveal.modifier,
+                                    contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_source_play),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(ButtonDefaults.iconSizeFor(ButtonDefaults.MinHeight))
+                                    )
+                                    Spacer(modifier = Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MinHeight)))
+                                    Text(text = stringResource(R.string.update_all), maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onCancelAllPlay,
+                                    shapes = ButtonDefaults.shapes(),
+                                    modifier = reveal.modifier,
+                                    contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(ButtonDefaults.iconSizeFor(ButtonDefaults.MinHeight))
+                                    )
+                                    Spacer(modifier = Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MinHeight)))
+                                    Text(text = stringResource(R.string.cancel_all), maxLines = 1)
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = pluralStringResource(R.plurals.play_updates_available, freePlayUpdates.size, freePlayUpdates.size),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             if (updates.isEmpty() && loaded) {
                 item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
                     val emptyModifier = Modifier
@@ -967,10 +1122,12 @@ private fun UpdatesView(
                                 motion = motion,
                                 onApkMirror = onApkMirror,
                                 onPlay = onPlay,
+                                onCancelPlay = onCancelPlay,
+                                onIgnore = onIgnore,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .then(if (index == 0) reveal.modifier else Modifier)
+                                    .then(if (index == 0 && !showPlayAll) reveal.modifier else Modifier)
                             )
                         }
                     }
@@ -1001,7 +1158,9 @@ private fun SettingsView(
     contentPadding: PaddingValues,
     themeMode: ThemeMode,
     includeDisabledApps: Boolean,
+    ignoredAppsCount: Int,
     onIncludeDisabledAppsChange: (Boolean) -> Unit,
+    onIgnoredApps: () -> Unit,
     onTheme: () -> Unit
 ) {
     val motion = MaterialTheme.motionScheme
@@ -1045,12 +1204,164 @@ private fun SettingsView(
                 modifier = Modifier
                     .animateItem(fade, placement, fade)
                     .semantics { role = Role.Switch },
-                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                shapes = ListItemDefaults.segmentedShapes(0, 2),
                 colors = listItemColors(),
                 supportingContent = { Text(text = stringResource(R.string.disabled_apps_description)) },
                 trailingContent = { Switch(checked = includeDisabledApps, onCheckedChange = null) }
             ) {
                 Text(text = stringResource(R.string.disabled_apps))
+            }
+        }
+
+        item(key = "ignored-apps") {
+            SegmentedListItem(
+                onClick = onIgnoredApps,
+                shapes = ListItemDefaults.segmentedShapes(1, 2),
+                colors = listItemColors(),
+                modifier = Modifier.animateItem(fade, placement, fade),
+                supportingContent = {
+                    Text(
+                        text = if (ignoredAppsCount == 0) {
+                            stringResource(R.string.ignored_apps_none)
+                        } else {
+                            pluralStringResource(R.plurals.ignored_apps_count, ignoredAppsCount, ignoredAppsCount)
+                        }
+                    )
+                }
+            ) {
+                Text(text = stringResource(R.string.ignored_apps))
+            }
+        }
+    }
+}
+
+@Composable
+private fun IgnoredAppsView(
+    listState: LazyListState,
+    barState: TopAppBarState,
+    nestedScroll: NestedScrollConnection,
+    focus: FocusRequester,
+    exitFocus: FocusRequester,
+    contentPadding: PaddingValues,
+    emptyMinHeight: Dp,
+    ignoredApps: List<InstalledApp>,
+    onUnignore: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val iconSizePx = with(LocalDensity.current) { AppIconSize.roundToPx() }
+    val motion = MaterialTheme.motionScheme
+    val fade = motion.defaultEffectsSpec<Float>()
+    val placement = motion.defaultSpatialSpec<IntOffset>()
+    val reveal = rememberTopReveal(listState, barState)
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    val cards = remember(keyboard) { CardFocus() }
+
+    val labeled by produceState(
+        initialValue = ignoredApps.map { it to it.packageName },
+        ignoredApps,
+        context
+    ) {
+        value = withContext(Dispatchers.IO) {
+            ignoredApps.map { it to context.packageManager.appLabel(it.packageName) }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+        }
+    }
+
+    val previous = cards.keys
+    val lost = cards.focused?.takeIf { key -> labeled.none { it.first.packageName == key } }
+
+    LaunchedEffect(cards, labeled) {
+        if (!keyboard) return@LaunchedEffect
+        val keys = labeled.map { it.first.packageName }
+        cards.keys = keys
+        if (lost == null) return@LaunchedEffect
+        val present = keys.toHashSet()
+        val index = previous.indexOf(lost)
+        val target = previous.subList(index + 1, previous.size).firstOrNull { it in present }
+            ?: previous.subList(0, index.coerceAtLeast(0)).lastOrNull { it in present }
+        val entry = target?.let(cards.entries::get) ?: target?.let { withFrameNanos { }; cards.entries[it] }
+        if (entry?.requestFocus() != true) exitFocus.requestFocus()
+    }
+
+    LaunchedEffect(labeled.isNotEmpty()) {
+        if (keyboard && labeled.isNotEmpty()) focus.requestFocus()
+    }
+
+    LazyColumn(
+        state = listState,
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScroll)
+            .focusRequester(focus)
+            .focusRestorer()
+    ) {
+        if (labeled.isEmpty()) {
+            item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
+                EmptyState(
+                    symbol = R.drawable.ic_visibility_off,
+                    title = stringResource(R.string.no_ignored_apps),
+                    message = stringResource(R.string.no_ignored_apps_note),
+                    modifier = Modifier
+                        .heightIn(min = emptyMinHeight)
+                        .animateItem(fade, placement, fade)
+                )
+            }
+        } else {
+            itemsIndexed(
+                items = labeled,
+                key = { _, (app, _) -> app.packageName },
+                contentType = { _, _ -> IGNORED_TYPE }
+            ) { index, (app, label) ->
+                val packageName = app.packageName
+                val actionFocus = remember { FocusRequester() }
+                DisposableEffect(cards, packageName) {
+                    cards.entries[packageName] = actionFocus
+                    onDispose { cards.entries.remove(packageName) }
+                }
+                val iconBitmap by produceState(AppIconCache.peek(packageName, iconSizePx), packageName, iconSizePx) {
+                    val cached = AppIconCache.peek(packageName, iconSizePx)
+                    value = cached ?: withContext(Dispatchers.IO) {
+                        AppIconCache.load(context, packageName, iconSizePx)
+                    }
+                }
+                SegmentedListItem(
+                    shapes = ListItemDefaults.segmentedShapes(index, labeled.size),
+                    colors = listItemColors(),
+                    modifier = Modifier
+                        .then(if (index == 0) reveal.modifier else Modifier)
+                        .onFocusChanged {
+                            if (it.hasFocus) {
+                                cards.focused = packageName
+                            } else if (cards.focused == packageName) {
+                                cards.focused = null
+                            }
+                        }
+                        .animateItem(fade, placement, fade),
+                    leadingContent = {
+                        Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
+                            iconBitmap?.let { bitmap ->
+                                Image(
+                                    bitmap = bitmap,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(AppIconSize),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
+                    },
+                    trailingContent = {
+                        BarAction(
+                            icon = R.drawable.ic_close,
+                            label = stringResource(R.string.unignore_app, label),
+                            onClick = { onUnignore(packageName) },
+                            modifier = Modifier.focusRequester(actionFocus)
+                        )
+                    }
+                ) {
+                    Text(text = label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -1203,10 +1514,12 @@ private fun BarAction(
     @DrawableRes icon: Int,
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tooltip: String = label
 ) {
     val button = @Composable {
-        IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier) {
+        IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier, enabled = enabled) {
             Icon(painter = painterResource(icon), contentDescription = label)
         }
     }
@@ -1215,7 +1528,7 @@ private fun BarAction(
     } else {
         TooltipBox(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(text = label) } },
+            tooltip = { PlainTooltip { Text(text = tooltip) } },
             state = rememberTooltipState(),
             content = button
         )
@@ -1251,6 +1564,8 @@ private fun UpdateItem(
     motion: MotionScheme,
     onApkMirror: (String) -> Unit,
     onPlay: (AppUpdateInfo) -> Unit,
+    onCancelPlay: (String) -> Unit,
+    onIgnore: (String, String) -> Unit,
     modifier: Modifier
 ) {
     val packageName = app.packageName
@@ -1322,6 +1637,7 @@ private fun UpdateItem(
             }
         },
         supportingContent = {
+            val bothSources = update.playUpdate != null && update.apkMirrorUrl != null
             Column(modifier = Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VersionSpacing)) {
                     val versionFormat = stringResource(R.string.version_number)
@@ -1372,24 +1688,58 @@ private fun UpdateItem(
                         gap(SmallSpacing)
                     }
                 ) {
-                    if (update.playUpdate != null) {
+                    BarAction(
+                        icon = R.drawable.ic_visibility_off,
+                        label = stringResource(R.string.ignore_app, update.appName),
+                        tooltip = stringResource(R.string.ignore),
+                        enabled = install == null,
+                        onClick = { onIgnore(packageName, update.appName) }
+                    )
+                    if (install != null) {
+                        val percent = remember { NumberFormat.getPercentInstance() }
+                        val cancelLabel = install.progress?.let {
+                            stringResource(R.string.cancel_progress, percent.format(it))
+                        } ?: stringResource(R.string.cancel)
+                        OutlinedButton(
+                            onClick = { onCancelPlay(packageName) },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.focusRequester(playFocus),
+                            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = update.appName,
+                                modifier = Modifier.size(ButtonDefaults.iconSizeFor(ButtonDefaults.MinHeight))
+                            )
+                            Spacer(modifier = Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MinHeight)))
+                            Text(
+                                text = cancelLabel,
+                                style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
+                                maxLines = 1
+                            )
+                        }
+                    } else if (update.playUpdate != null) {
                         SourceButton(
-                            text = stringResource(R.string.update),
+                            text = stringResource(if (bothSources) R.string.source_play else R.string.update),
                             icon = R.drawable.ic_source_play,
-                            source = stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_play)),
-                            motion = motion,
-                            busy = install != null,
-                            progress = install?.progress,
+                            source = if (bothSources) {
+                                update.appName
+                            } else {
+                                stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_play))
+                            },
                             onClick = { onPlay(update) },
                             modifier = Modifier.focusRequester(playFocus)
                         )
                     }
                     update.apkMirrorUrl?.let { url ->
                         SourceButton(
-                            text = stringResource(R.string.update),
+                            text = stringResource(if (bothSources) R.string.source_apkmirror else R.string.update),
                             icon = R.drawable.ic_source_apkmirror,
-                            source = stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_apkmirror)),
-                            motion = motion,
+                            source = if (bothSources) {
+                                update.appName
+                            } else {
+                                stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_apkmirror))
+                            },
                             enabled = install == null,
                             onClick = { onApkMirror(url) },
                             modifier = Modifier.focusRequester(apkMirrorFocus)
@@ -1408,25 +1758,15 @@ private fun SourceButton(
     text: String,
     @DrawableRes icon: Int,
     source: String,
-    motion: MotionScheme,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    busy: Boolean = false,
-    progress: Float? = null
+    enabled: Boolean = true
 ) {
-    val active = enabled && !busy
-    val progressShown by animateFloatAsState(
-        targetValue = if (busy && progress != null) 1f else 0f,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "progress"
-    )
-
     FilledTonalButton(
-        onClick = { if (active) onClick() },
+        onClick = onClick,
         shapes = ButtonDefaults.shapes(),
-        modifier = modifier.semantics { if (busy) disabled() },
-        enabled = enabled || busy,
+        modifier = modifier,
+        enabled = enabled,
         contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
     ) {
         Icon(
@@ -1435,25 +1775,7 @@ private fun SourceButton(
             modifier = Modifier.size(ButtonDefaults.iconSizeFor(ButtonDefaults.MinHeight))
         )
         Spacer(modifier = Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MinHeight)))
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = text,
-                maxLines = 1,
-                modifier = Modifier.graphicsLayer { alpha = 1f - progressShown }
-            )
-            if (busy && progress != null) {
-                val percent = remember { NumberFormat.getPercentInstance() }
-                Text(
-                    text = percent.format(progress),
-                    style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer { alpha = progressShown }
-                )
-            }
-        }
+        Text(text = text, maxLines = 1)
     }
 }
 

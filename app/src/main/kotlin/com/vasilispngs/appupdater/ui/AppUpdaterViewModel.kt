@@ -47,6 +47,7 @@ data class AppUpdaterUiState(
     val installedApps: List<InstalledApp> = emptyList(),
     val updates: List<AppUpdateInfo> = emptyList(),
     val includeDisabledApps: Boolean = false,
+    val ignoredPackages: Set<String> = emptySet(),
     val installs: Map<String, InstallState> = emptyMap(),
     val playInstalls: Map<String, PlayInstall> = emptyMap(),
     val messages: List<UserMessage> = emptyList(),
@@ -91,13 +92,15 @@ class AppUpdaterViewModel(
         viewModelScope.launch {
             repository.packageChanges.collect { packageName ->
                 AppIconCache.evict(packageName)
-                installedAppsLock.withLock {
+                val uninstalledIgnored = installedAppsLock.withLock {
                     val app = repository.getInstalledApp(packageName)
                     state.update { current ->
                         val apps = current.installedApps.filterNot { it.packageName == packageName } + listOfNotNull(app)
                         current.copy(installedApps = apps, updates = current.updates.pending(apps))
                     }
+                    app == null && packageName in state.value.ignoredPackages
                 }
+                if (uninstalledIgnored) preferences.unignorePackage(packageName)
             }
         }
         viewModelScope.launch {
@@ -110,9 +113,23 @@ class AppUpdaterViewModel(
             }
         }
         viewModelScope.launch {
-            preferences.includeDisabledApps.collect { include ->
-                state.update { it.copy(includeDisabledApps = include) }
-                scanForUpdates()
+            var previousInclude: Boolean? = null
+            var previousIgnored: Set<String>? = null
+            combine(preferences.includeDisabledApps, preferences.ignoredPackages, ::Pair).collect { (include, ignored) ->
+                val unignoredInstalled = previousIgnored.orEmpty().any { packageName ->
+                    packageName !in ignored && state.value.installedApps.any { it.packageName == packageName }
+                }
+                val shouldScan = previousInclude == null || include != previousInclude || unignoredInstalled
+                previousInclude = include
+                previousIgnored = ignored
+                state.update { current ->
+                    current.copy(
+                        includeDisabledApps = include,
+                        ignoredPackages = ignored,
+                        updates = current.updates.filterNot { it.packageName in ignored }
+                    )
+                }
+                if (shouldScan) scanForUpdates()
             }
         }
     }
@@ -136,7 +153,8 @@ class AppUpdaterViewModel(
             state.update { it.copy(scanning = true) }
             val apps = refreshInstalledApps()
             val includeDisabledApps = state.value.includeDisabledApps
-            val appsToCheck = apps.filter { includeDisabledApps || it.isEnabled }
+            val ignored = state.value.ignoredPackages
+            val appsToCheck = apps.filter { (includeDisabledApps || it.isEnabled) && it.packageName !in ignored }
 
             val status = repository.scanForUpdates(appsToCheck)
             state.update { current ->
@@ -145,13 +163,13 @@ class AppUpdaterViewModel(
                         scanning = false,
                         loaded = true,
                         problems = emptyList(),
-                        updates = status.updates.pending(current.installedApps)
+                        updates = status.updates.pending(current.installedApps).filterNot { it.packageName in current.ignoredPackages }
                     )
                     is ScanStatus.Error -> current.copy(
                         scanning = false,
                         loaded = true,
                         problems = status.problems,
-                        updates = status.partialUpdates.pending(current.installedApps)
+                        updates = status.partialUpdates.pending(current.installedApps).filterNot { it.packageName in current.ignoredPackages }
                     )
                 }
             }
@@ -182,6 +200,24 @@ class AppUpdaterViewModel(
 
     fun updateFromPlay(update: AppUpdateInfo) = installs.updateFromPlay(update)
 
+    fun updateAllFromPlay() {
+        state.value.updates
+            .filter { it.playUpdate?.paid == false }
+            .forEach(installs::updateFromPlay)
+    }
+
+    fun cancelPlayUpdate(packageName: String) = installs.cancelPlayUpdate(packageName)
+
+    fun cancelAllPlayUpdates() = installs.cancelAllPlayUpdates()
+
+    fun ignorePackage(packageName: String) {
+        viewModelScope.launch { preferences.ignorePackage(packageName) }
+    }
+
+    fun unignorePackage(packageName: String) {
+        viewModelScope.launch { preferences.unignorePackage(packageName) }
+    }
+
     fun setIncludeDisabledApps(include: Boolean) {
         if (state.value.includeDisabledApps == include) return
         viewModelScope.launch { preferences.setIncludeDisabledApps(include) }
@@ -208,11 +244,6 @@ class AppUpdaterViewModel(
         apps
     }
 
-    private fun List<AppUpdateInfo>.pending(apps: List<InstalledApp>): List<AppUpdateInfo> {
-        val versions = apps.associate { it.packageName to it.versionCode }
-        return filter { update -> versions[update.packageName]?.let { update.newVersionCode > it } == true }
-    }
-
     companion object {
         val Factory = viewModelFactory {
             initializer {
@@ -220,6 +251,17 @@ class AppUpdaterViewModel(
                 AppUpdaterViewModel(container.updates, container.installs, container.preferences, container.selfUpdater, container.packages)
             }
         }
+    }
+}
+
+internal fun List<AppUpdateInfo>.pending(apps: List<InstalledApp>): List<AppUpdateInfo> {
+    val versions = apps.associate { it.packageName to it.versionCode }
+    return mapNotNull { update ->
+        val installed = versions[update.packageName] ?: return@mapNotNull null
+        if (update.newVersionCode <= installed) return@mapNotNull null
+        val play = update.playUpdate?.takeIf { it.code > installed }
+        if (play == null && update.apkMirrorUrl == null) return@mapNotNull null
+        if (play == update.playUpdate) update else update.copy(playUpdate = play)
     }
 }
 

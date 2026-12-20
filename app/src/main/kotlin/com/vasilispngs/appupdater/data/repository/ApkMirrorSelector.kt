@@ -85,10 +85,15 @@ internal class ApkMirrorSelector(
 
     private fun isInstalledVersion(releaseNumbers: List<String>, installedNumbers: List<String>): Boolean {
         val last = releaseNumbers.lastIndex
-        return last >= 0 &&
-            installedNumbers.size > last &&
-            installedNumbers.subList(0, last) == releaseNumbers.subList(0, last) &&
-            installedNumbers[last].startsWith(releaseNumbers[last])
+        if (last < 0 || installedNumbers.size <= last) return false
+        if (installedNumbers.subList(0, last) != releaseNumbers.subList(0, last)) return false
+        val releaseLast = releaseNumbers[last]
+        val installedLast = installedNumbers[last]
+        return installedLast == releaseLast ||
+            (releaseLast.length >= SHORTENED_BUILD_MIN_DIGITS &&
+                releaseLast.all(Char::isDigit) &&
+                installedLast.all(Char::isDigit) &&
+                installedLast.startsWith(releaseLast))
     }
 
     private fun variantSuffix(versionCode: Long, installedVersionCode: Long): Int {
@@ -241,6 +246,7 @@ internal class ApkMirrorSelector(
         const val UNIVERSAL_DENSITY_RANK = 1
         const val FOREIGN_DENSITY_RANK = 2
         const val MIN_VARIANT_SUFFIX = 2
+        const val SHORTENED_BUILD_MIN_DIGITS = 5
         const val WEAR_STANDALONE = "wear_standalone"
         const val LEANBACK = "leanback"
         const val LEANBACK_STANDALONE = "leanback_standalone"

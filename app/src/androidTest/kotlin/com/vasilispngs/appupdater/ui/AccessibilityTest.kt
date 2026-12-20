@@ -43,7 +43,7 @@ class AccessibilityTest {
     }
 
     @Test
-    fun updates() = check(loaded(entry("Chrome"), entry("Firefox", play = true)))
+    fun updates() = check(loaded(entry("Chrome"), entry("Firefox", play = true), entry("Signal", play = true)))
 
     @Test
     fun googlePlayDownload() {
@@ -69,10 +69,14 @@ class AccessibilityTest {
 
     @Test
     fun settings() {
-        show(loaded(), SelfUpdate.Idle)
+        val chrome = entry("Chrome")
+        show(loaded(chrome, ignoredPackages = setOf(chrome.first.packageName)), SelfUpdate.Idle)
 
         compose.onNodeWithText(string(R.string.settings)).performClick()
         checkLightAndDark()
+        compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
+        checkLightAndDark()
+        compose.onNodeWithContentDescription(string(R.string.back)).performClick()
         compose.onNodeWithText(string(R.string.theme)).performClick()
         checkLightAndDark()
     }
@@ -150,13 +154,15 @@ class AccessibilityTest {
     private fun loaded(
         vararg entries: Pair<InstalledApp, AppUpdateInfo>,
         problems: List<ScanProblem> = emptyList(),
-        playInstalls: Map<String, PlayInstall> = emptyMap()
+        playInstalls: Map<String, PlayInstall> = emptyMap(),
+        ignoredPackages: Set<String> = emptySet()
     ) = AppUpdaterUiState(
         scanning = false,
         loaded = true,
         problems = problems,
         installedApps = entries.map { it.first },
-        updates = entries.map { it.second },
+        updates = entries.map { it.second }.filterNot { it.packageName in ignoredPackages },
+        ignoredPackages = ignoredPackages,
         playInstalls = playInstalls
     )
 
