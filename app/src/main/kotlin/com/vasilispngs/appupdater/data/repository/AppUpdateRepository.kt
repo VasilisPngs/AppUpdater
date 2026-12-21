@@ -171,6 +171,25 @@ class AppUpdateRepository(
         if (problems.isEmpty()) ScanStatus.Success(updates) else ScanStatus.Error(problems, updates)
     }
 
+    suspend fun offersFromApkMirror(installed: InstalledApp, versionCode: Long): Boolean = withContext(ioDispatcher) {
+        if (installed.packageName == context.packageName || installed.versionCode >= versionCode) return@withContext false
+        val mirrorApps = attempt { runInterruptible { client.appExists(listOf(installed.mirrorQuery())) } }.getOrNull().orEmpty()
+        val requiresTelevisionBuild = isTelevision
+        val shadowed = mirrorApps.mapNotNull { mirrorApp ->
+            if (selector.isFormFactorShadowed(mirrorApp, installed, requiresTelevisionBuild)) {
+                installed.mirrorQuery(version = mirrorApp.versionName)
+            } else {
+                null
+            }
+        }.distinct()
+        (mirrorApps + recoverMirrorReleases(shadowed))
+            .filter { it.packageName == installed.packageName }
+            .mapNotNull { selector.select(it, installed, requiresTelevisionBuild) }
+            .maxByOrNull { it.apk.versionCode }
+            ?.apk
+            ?.versionCode == versionCode
+    }
+
     private suspend fun recoverMirrorReleases(queries: List<ApkMirrorQuery>): List<ApkMirrorApp> {
         if (queries.isEmpty()) return emptyList()
         return coroutineScope {
