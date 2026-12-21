@@ -42,6 +42,10 @@ class BundleInstaller(
         context.cacheDir.apply { listFiles { _, name -> name.startsWith(ARCHIVE_PREFIX) }?.forEach(File::delete) }
     }
 
+    suspend fun cleanStale() {
+        withContext(ioDispatcher) { val _ = cache }
+    }
+
     suspend fun install(uri: Uri, isSuggested: (suspend (String, Long) -> Boolean)?, onState: (InstallState) -> Unit) {
         withContext(ioDispatcher) {
             val label = displayName(uri)

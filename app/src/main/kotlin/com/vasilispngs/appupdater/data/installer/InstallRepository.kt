@@ -45,6 +45,10 @@ class InstallRepository(
     val results: Flow<InstallEvent> = finished.receiveAsFlow()
     val confirmation: StateFlow<Intent?> = packageInstaller.confirmation
 
+    init {
+        scope.launch { bundleInstaller.cleanStale() }
+    }
+
     fun installBundle(uri: Uri, isSuggested: (suspend (String, Long) -> Boolean)? = null) {
         val key = uri.toString()
         if (!pendingBundles.add(key)) return

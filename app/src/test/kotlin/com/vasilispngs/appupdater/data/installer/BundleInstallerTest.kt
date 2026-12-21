@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.FailureException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -93,5 +94,20 @@ class BundleInstallerTest {
         different.writeBytes(byteArrayOf(5, 6, 7, 8))
         assertTrue(installer.deleteFromDownloads(contentUri, cached, "app.apkm", downloads))
         assertFalse(different.exists())
+    }
+
+    @Test
+    fun `cleans stale bundle cache files while keeping unrelated cache files`() {
+        val stale = File(context.cacheDir, "bundle_orphan").apply { writeBytes(byteArrayOf(1, 2)) }
+        val other = File(context.cacheDir, "keep.tmp").apply { writeBytes(byteArrayOf(3, 4)) }
+        try {
+            runBlocking { installer.cleanStale() }
+
+            assertFalse(stale.exists())
+            assertTrue(other.exists())
+        } finally {
+            stale.delete()
+            other.delete()
+        }
     }
 }

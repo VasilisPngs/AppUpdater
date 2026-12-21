@@ -267,15 +267,8 @@ class AppUpdaterViewModel(
             if (current.loaded) {
                 rawUpdates.pending(current.installedApps).offersFromApkMirror(packageName, versionCode)
             } else {
-                val installed = repository.getInstalledApp(packageName)?.takeIf { it.versionCode < versionCode }
-                if (installed == null) {
-                    false
-                } else {
-                    when (val status = repository.scanForUpdates(listOf(installed))) {
-                        is ScanStatus.Success -> status.updates
-                        is ScanStatus.Error -> status.partialUpdates
-                    }.offersFromApkMirror(packageName, versionCode)
-                }
+                val installed = repository.getInstalledApp(packageName)
+                installed != null && repository.offersFromApkMirror(installed, versionCode)
             }
         }
     }
