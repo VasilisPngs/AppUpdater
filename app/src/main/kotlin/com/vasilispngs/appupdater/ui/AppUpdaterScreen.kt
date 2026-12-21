@@ -489,7 +489,7 @@ internal fun AppUpdaterScreen(
         val result = when (selfUpdate) {
             SelfUpdate.Available -> snackbarHostState.showSnackbar(
                 message = resources.getString(R.string.self_update_available),
-                actionLabel = resources.getString(R.string.self_update_install),
+                actionLabel = resources.getString(R.string.self_update_action),
                 duration = SnackbarDuration.Indefinite
             )
             SelfUpdate.Downloading -> snackbarHostState.showSnackbar(
