@@ -110,4 +110,24 @@ class BundleInstallerTest {
             other.delete()
         }
     }
+
+    @Test
+    fun `disambiguates duplicate split basenames across archive directories`() {
+        val bundle = temp.newFile("nested.apks")
+        ZipOutputStream(bundle.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("a/base.apk"))
+            zip.write(byteArrayOf(1, 2))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("b/base.apk"))
+            zip.write(byteArrayOf(3, 4, 5))
+            zip.closeEntry()
+        }
+
+        ZipFile(bundle).use { zip ->
+            val sources = installer.sources(zip, bundle, installer.apkEntries(zip))
+
+            assertEquals(listOf("base.apk", "2_base.apk"), sources.map(ApkSource::name))
+            assertEquals(listOf(2, 3), sources.map { it.openStream().use { stream -> stream.readBytes().size } })
+        }
+    }
 }
