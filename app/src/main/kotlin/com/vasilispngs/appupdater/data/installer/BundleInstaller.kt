@@ -101,11 +101,15 @@ class BundleInstaller(
             .toList()
     }
 
-    private fun sources(zip: ZipFile, archive: File, apkEntries: List<ZipEntry>): List<ApkSource> {
+    internal fun sources(zip: ZipFile, archive: File, apkEntries: List<ZipEntry>): List<ApkSource> {
         if (apkEntries.isEmpty()) return listOf(ApkSource(BASE_APK, archive.length()) { archive.inputStream() })
 
+        val seen = HashMap<String, Int>()
         return selectSplits(apkEntries).map { entry ->
-            ApkSource(entry.name.substringAfterLast('/'), entry.size) { zip.getInputStream(entry) }
+            val raw = entry.name.substringAfterLast('/').substringAfterLast('\\').replace('\u0000', '_')
+            val count = seen.merge(raw, 1, Int::plus) ?: 1
+            val name = if (count == 1) raw else "${count}_$raw"
+            ApkSource(name, entry.size) { zip.getInputStream(entry) }
         }
     }
 
