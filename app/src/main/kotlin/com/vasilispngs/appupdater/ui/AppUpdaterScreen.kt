@@ -1659,15 +1659,19 @@ private fun UpdateItem(
                     exit = fadeOut(motion.defaultEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec())
                 ) {
                     val progress = install?.progress
-                    val animatedProgress by animateFloatAsState(
-                        targetValue = progress ?: 0f,
-                        animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
-                        label = "progress"
-                    )
-                    LinearWavyProgressIndicator(
-                        progress = { if (progress == null) Float.NaN else animatedProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (progress == null) {
+                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = progress,
+                            animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
+                            label = "progress"
+                        )
+                        LinearWavyProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 FlexBox(
                     modifier = Modifier.fillMaxWidth(),
