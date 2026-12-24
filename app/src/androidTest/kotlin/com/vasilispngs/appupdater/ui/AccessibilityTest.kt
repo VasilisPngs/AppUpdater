@@ -1,5 +1,6 @@
 package com.vasilispngs.appupdater.ui
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.compose.material3.SnackbarHostState
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.core.net.toUri
+import androidx.test.platform.app.InstrumentationRegistry
 import com.vasilispngs.appupdater.R
 import com.vasilispngs.appupdater.data.installer.PackageFile
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
@@ -30,6 +32,7 @@ import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 
 class AccessibilityTest {
     @get:Rule
@@ -43,13 +46,14 @@ class AccessibilityTest {
     }
 
     @Test
-    fun updates() = check(loaded(entry("Chrome"), entry("Firefox", play = true), entry("Signal", play = true)))
+    fun updates() = check("updates", loaded(entry("Chrome"), entry("Firefox", play = true), entry("Signal", play = true)))
 
     @Test
     fun googlePlayDownload() {
         val firefox = entry("Firefox", play = true)
         val signal = entry("Signal", play = true)
         check(
+            "google_play_download",
             loaded(
                 firefox,
                 signal,
@@ -62,13 +66,14 @@ class AccessibilityTest {
     }
 
     @Test
-    fun firstCheck() = check(AppUpdaterUiState(scanning = true, loaded = false))
+    fun firstCheck() = check("first_check", AppUpdaterUiState(scanning = true, loaded = false))
 
     @Test
-    fun upToDate() = check(loaded())
+    fun upToDate() = check("up_to_date", loaded())
 
     @Test
     fun failedCheck() = check(
+        "failed_check",
         loaded(
             problems = listOf(
                 ScanProblem.ApkMirror(ErrorCode.Http(403)),
@@ -83,18 +88,18 @@ class AccessibilityTest {
         show(loaded(chrome, ignoredPackages = setOf(chrome.first.packageName)), SelfUpdate.Idle)
 
         compose.onNodeWithText(string(R.string.settings)).performClick()
-        checkLightAndDark()
+        checkLightAndDark("settings")
         compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
-        checkLightAndDark()
+        checkLightAndDark("settings_ignored")
         compose.onNodeWithContentDescription(string(R.string.back)).performClick()
         compose.onNodeWithText(string(R.string.theme)).performClick()
-        checkLightAndDark()
+        checkLightAndDark("settings_theme")
     }
 
     @Test
     fun appUpdateAvailable() {
         show(loaded(), SelfUpdate.Available)
-        checkLightAndDark()
+        checkLightAndDark("app_update_available")
     }
 
     @Test
@@ -109,7 +114,7 @@ class AccessibilityTest {
         )
 
         compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
-        checkLightAndDark()
+        checkLightAndDark("packages")
     }
 
     @Test
@@ -117,7 +122,7 @@ class AccessibilityTest {
         show(loaded(), SelfUpdate.Idle, allFiles = false)
 
         compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
-        checkLightAndDark()
+        checkLightAndDark("packages_all_files_access")
     }
 
     @Test
@@ -125,19 +130,37 @@ class AccessibilityTest {
         show(loaded(), SelfUpdate.Idle, packages = null)
 
         compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
-        checkLightAndDark()
+        checkLightAndDark("packages_loading")
     }
 
-    private fun check(state: AppUpdaterUiState) {
+    private fun check(name: String, state: AppUpdaterUiState) {
         show(state, SelfUpdate.Idle)
-        checkLightAndDark()
+        checkLightAndDark(name)
     }
 
-    private fun checkLightAndDark() {
+    private fun checkLightAndDark(name: String) {
         dark = false
         compose.onRoot().tryPerformAccessibilityChecks()
+        screenshot("${name}_light")
         dark = true
         compose.onRoot().tryPerformAccessibilityChecks()
+        screenshot("${name}_dark")
+    }
+
+    private fun screenshot(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val dir = File(
+            InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+                ?: "/sdcard/Android/media/${instrumentation.targetContext.packageName}/additional_test_output"
+        )
+        check(dir.exists() || dir.mkdirs())
+        compose.waitForIdle()
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        try {
+            check(File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) })
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun show(
