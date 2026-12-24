@@ -23,8 +23,10 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.CapturedAnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -36,9 +38,7 @@ import androidx.compose.foundation.layout.FlexAlignItems
 import androidx.compose.foundation.layout.FlexBox
 import androidx.compose.foundation.layout.FlexJustifyContent
 import androidx.compose.foundation.layout.FlexWrap
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -47,16 +47,13 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.exclude
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -65,13 +62,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FadeThroughNavigationTransitions
@@ -118,14 +113,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.rememberTopAppBarState
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -137,14 +130,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.onFocusEvent
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -216,18 +207,15 @@ private val WideMargin = 24.dp
 private val MaxListWidth = WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND.dp
 private val SmallSpacing = 8.dp
 private val HeaderSpacing = 20.dp
-private val OptionHeight = 56.dp
 private val VersionSpacing = 4.dp
 private val EmptyPadding = 48.dp
 private val EmptyIconSize = 48.dp
 private val AppIconSize = 40.dp
-private val InstallingIconSize = 28.dp
 private val TvOverscanHorizontal = 48.dp
 private val TvOverscanVertical = 27.dp
 private const val TABULAR_FIGURES = "tnum"
 private const val PLAY_STORE_PACKAGE = "com.android.vending"
 private const val PLAY_LISTING_URL = "https://play.google.com/store/apps/details?id="
-private const val EXPANDED_COLUMNS = 2
 private val DialogBlurRadius = 15.dp
 private const val BLURRED_SCRIM_ALPHA = 0.2f
 private const val NOTICE_KEY = "notice"
@@ -580,11 +568,6 @@ internal fun AppUpdaterScreen(
     } else {
         CompactMargin
     }
-    val columns = if (windowInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)) {
-        EXPANDED_COLUMNS
-    } else {
-        1
-    }
     val navigationBar = navigationSuiteType == NavigationSuiteType.ShortNavigationBarCompact ||
         navigationSuiteType == NavigationSuiteType.ShortNavigationBarMedium
     val window = LocalWindow.current
@@ -650,8 +633,7 @@ internal fun AppUpdaterScreen(
             }
         },
         modifier = modifier.windowInsetsPadding(overscan.only(WindowInsetsSides.Start)),
-        navigationSuiteType = navigationSuiteType,
-        navigationItemVerticalArrangement = Arrangement.Center
+        navigationSuiteType = navigationSuiteType
     ) {
         val content: @Composable (Screen) -> Unit = { screen ->
             val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(
@@ -668,8 +650,6 @@ internal fun AppUpdaterScreen(
                     Screen.IgnoredApps -> ignoredBarState
                 }
             )
-            val listColumns = if (screen == Screen.Updates) columns else 1
-            val listWidth = MaxListWidth * listColumns + ListItemDefaults.SegmentedGap * (listColumns - 1)
             val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
             var consumedInsets by remember { mutableStateOf(WindowInsets(0)) }
             var snackbarHeight by remember { mutableIntStateOf(0) }
@@ -677,7 +657,7 @@ internal fun AppUpdaterScreen(
                 val layoutDirection = LocalLayoutDirection.current
                 val insets = contentInsets.exclude(consumedInsets).asPaddingValues()
                 val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
-                val sideMargin = ((safeWidth - listWidth) / 2).coerceAtLeast(margin)
+                val sideMargin = ((safeWidth - MaxListWidth) / 2).coerceAtLeast(margin)
                 val updatesDown = when {
                     hasUpdatesContent -> updatesFocus
                     snackbarAction -> snackbarFocus
@@ -797,8 +777,7 @@ internal fun AppUpdaterScreen(
                                 onCancelPlay = onCancelPlay,
                                 onCancelAllPlay = onCancelAllPlay,
                                 onIgnore = onIgnore,
-                                onRefresh = onRefresh,
-                                columns = columns
+                                onRefresh = onRefresh
                             )
                             Screen.Settings -> SettingsView(
                                 listState = settingsListState,
@@ -910,8 +889,7 @@ private fun UpdatesView(
     onCancelPlay: (String) -> Unit,
     onCancelAllPlay: () -> Unit,
     onIgnore: (String, String) -> Unit,
-    onRefresh: () -> Unit,
-    columns: Int
+    onRefresh: () -> Unit
 ) {
     val pullState = rememberPullToRefreshState()
     val motion = MaterialTheme.motionScheme
@@ -930,7 +908,6 @@ private fun UpdatesView(
     val showPlayAll = freePlayUpdates.size >= 2
     val allActive = idleFreePlay.isEmpty()
     val playAllWasFocused = playAllState.focused
-    val rows = remember(updates, columns) { updates.chunked(columns) }
     val installStart = if (notice != null && updates.isNotEmpty()) 1 else 0
     val playAllIndex = installStart + installList.size
     val updateStart = playAllIndex + if (showPlayAll) 1 else 0
@@ -991,7 +968,7 @@ private fun UpdatesView(
             if (notice != null && updates.isNotEmpty()) {
                 item(key = NOTICE_KEY, contentType = NOTICE_KEY) {
                     SegmentedListItem(
-                        shapes = ListItemDefaults.segmentedShapes(0, updateStart + rows.size),
+                        shapes = ListItemDefaults.segmentedShapes(0, updateStart + updates.size),
                         colors = listItemColors(),
                         modifier = Modifier.animateItem(fade, placement, fade),
                         leadingContent = {
@@ -1013,7 +990,7 @@ private fun UpdatesView(
 
             itemsIndexed(installList, key = { _, install -> install.key }, contentType = { _, _ -> INSTALL_TYPE }) { index, (_, state) ->
                 SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(installStart + index, updateStart + rows.size),
+                    shapes = ListItemDefaults.segmentedShapes(installStart + index, updateStart + updates.size),
                     colors = listItemColors(),
                     modifier = Modifier.animateItem(fade, placement, fade),
                     supportingContent = {
@@ -1034,7 +1011,7 @@ private fun UpdatesView(
                         .focusRequester(playAllFocus)
                         .onFocusChanged { playAllState.focused = it.isFocused }
                     SegmentedListItem(
-                        shapes = ListItemDefaults.segmentedShapes(playAllIndex, updateStart + rows.size),
+                        shapes = ListItemDefaults.segmentedShapes(playAllIndex, updateStart + updates.size),
                         colors = listItemColors(),
                         modifier = Modifier.animateItem(fade, placement, fade),
                         trailingContent = {
@@ -1112,43 +1089,27 @@ private fun UpdatesView(
             }
 
             itemsIndexed(
-                items = rows,
-                key = { _, row -> row.first().first.packageName },
+                items = updates,
+                key = { _, (app, _) -> app.packageName },
                 contentType = { _, _ -> UPDATE_TYPE }
-            ) { index, row ->
-                Row(
+            ) { index, (app, update) ->
+                UpdateItem(
+                    app = app,
+                    update = update,
+                    shapes = ListItemDefaults.segmentedShapes(updateStart + index, updateStart + updates.size),
+                    install = playInstalls[app.packageName],
+                    cards = cards,
+                    context = context,
+                    iconSizePx = iconSizePx,
+                    motion = motion,
+                    onApkMirror = onApkMirror,
+                    onPlay = onPlay,
+                    onCancelPlay = onCancelPlay,
+                    onIgnore = onIgnore,
                     modifier = Modifier
                         .animateItem(fade, placement, fade)
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
-                ) {
-                    row.forEachIndexed { column, (app, update) ->
-                        key(app.packageName) {
-                            UpdateItem(
-                                app = app,
-                                update = update,
-                                shapes = ListItemDefaults.segmentedShapes(
-                                    updateStart + index,
-                                    updateStart + (updates.size - column + columns - 1) / columns
-                                ),
-                                install = playInstalls[app.packageName],
-                                cards = cards,
-                                context = context,
-                                iconSizePx = iconSizePx,
-                                motion = motion,
-                                onApkMirror = onApkMirror,
-                                onPlay = onPlay,
-                                onCancelPlay = onCancelPlay,
-                                onIgnore = onIgnore,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .then(if (index == 0 && !showPlayAll) reveal.modifier else Modifier)
-                            )
-                        }
-                    }
-                    repeat(columns - row.size) { Spacer(modifier = Modifier.weight(1f)) }
-                }
+                        .then(if (index == 0 && !showPlayAll) reveal.modifier else Modifier)
+                )
             }
         }
 
@@ -1568,7 +1529,7 @@ private fun listItemColors() = MaterialTheme.colorScheme.surfaceContainer.let { 
 private fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLargeEmphasized,
+        style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
             .padding(start = ContentMargin, top = HeaderSpacing, end = ContentMargin, bottom = SmallSpacing)
@@ -1631,26 +1592,7 @@ private fun UpdateItem(
         colors = listItemColors(),
         modifier = modifier.then(cardModifier),
         leadingContent = {
-            val iconScale by animateFloatAsState(
-                targetValue = if (install == null) 1f else InstallingIconSize / AppIconSize,
-                animationSpec = motion.fastSpatialSpec(),
-                label = "icon"
-            )
             Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
-                CapturedAnimatedVisibility(
-                    visible = install != null,
-                    modifier = Modifier.requiredSize(WavyProgressIndicatorDefaults.CircularContainerSize),
-                    enter = fadeIn(motion.defaultEffectsSpec()),
-                    exit = fadeOut(motion.defaultEffectsSpec())
-                ) {
-                    val progress = install?.progress
-                    val animatedProgress by animateFloatAsState(
-                        targetValue = progress ?: 0f,
-                        animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
-                        label = "progress"
-                    )
-                    CircularWavyProgressIndicator(progress = { if (progress == null) Float.NaN else animatedProgress })
-                }
                 CapturedAnimatedVisibility(
                     visible = iconBitmap != null,
                     enter = fadeIn(motion.defaultEffectsSpec()),
@@ -1660,12 +1602,7 @@ private fun UpdateItem(
                         Image(
                             bitmap = bitmap,
                             contentDescription = null,
-                            modifier = Modifier
-                                .size(AppIconSize)
-                                .graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                },
+                            modifier = Modifier.size(AppIconSize),
                             contentScale = ContentScale.Fit
                         )
                     }
@@ -1674,8 +1611,8 @@ private fun UpdateItem(
         },
         supportingContent = {
             val bothSources = update.playUpdate != null && update.apkMirrorUrl != null
-            Column(modifier = Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VersionSpacing)) {
+            Column(verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
+                Column(verticalArrangement = Arrangement.spacedBy(VersionSpacing)) {
                     val versionFormat = stringResource(R.string.version_number)
                     Text(
                         text = if (app.versionName.isEmpty()) {
@@ -1715,6 +1652,22 @@ private fun UpdateItem(
                             )
                         )
                     }
+                }
+                CapturedAnimatedVisibility(
+                    visible = install != null,
+                    enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.fastSpatialSpec()),
+                    exit = fadeOut(motion.defaultEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec())
+                ) {
+                    val progress = install?.progress
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = progress ?: 0f,
+                        animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
+                        label = "progress"
+                    )
+                    LinearWavyProgressIndicator(
+                        progress = { if (progress == null) Float.NaN else animatedProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 FlexBox(
                     modifier = Modifier.fillMaxWidth(),
@@ -1877,29 +1830,21 @@ private fun ThemeDialog(
         },
         title = { Text(text = stringResource(R.string.theme)) },
         text = {
-            val optionShape = MaterialTheme.shapes.large
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                ThemeMode.entries.forEach { mode ->
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+            ) {
+                ThemeMode.entries.forEachIndexed { index, mode ->
                     val selected = mode == current
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (selected) Modifier.focusRequester(focus) else Modifier)
-                            .height(OptionHeight)
-                            .clip(optionShape)
-                            .selectable(
-                                selected = selected,
-                                interactionSource = null,
-                                indication = ripple(focusRingShape = optionShape),
-                                role = Role.RadioButton,
-                                onClick = { onSelect(mode) }
-                            )
-                            .padding(horizontal = SmallSpacing),
-                        horizontalArrangement = Arrangement.spacedBy(ContentMargin),
-                        verticalAlignment = Alignment.CenterVertically
+                    SegmentedListItem(
+                        selected = selected,
+                        onClick = { onSelect(mode) },
+                        shapes = ListItemDefaults.segmentedShapes(index, ThemeMode.entries.size),
+                        colors = listItemColors(),
+                        modifier = if (selected) Modifier.focusRequester(focus) else Modifier,
+                        leadingContent = { RadioButton(selected = selected, onClick = null) }
                     ) {
-                        RadioButton(selected = selected, onClick = null)
-                        Text(text = stringResource(mode.labelRes), style = MaterialTheme.typography.bodyLarge)
+                        Text(text = stringResource(mode.labelRes))
                     }
                 }
             }
