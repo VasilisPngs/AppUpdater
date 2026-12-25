@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.security.MessageDigest
 
 internal const val UPDATED_MARKER = "self-update"
@@ -44,51 +46,59 @@ class SelfUpdater(
     private val now: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    private val lock = Any()
     private val state = MutableStateFlow<SelfUpdate>(SelfUpdate.Idle)
     private val apk = File(context.cacheDir, APK_NAME)
     private val installed by lazy { File(context.applicationInfo.sourceDir).inputStream().use(::sha256) }
+    @Volatile
     private var release: Release? = null
+    @Volatile
     private var etag: String? = null
     @Volatile
     private var nextCheckAt = 0L
+    @Volatile
     private var cleaned = false
     private var work: Job? = null
 
     val status: StateFlow<SelfUpdate> = state.asStateFlow()
 
     fun check() {
-        if (work?.isActive == true || state.value == SelfUpdate.Downloading || state.value == SelfUpdate.Installing) return
-        if (now() < nextCheckAt) return
-        work = scope.launch {
-            val result = try {
-                checkRelease()
-            } catch (_: IOException) {
-                ReleaseCheck.Unchanged
-            } catch (_: JSONException) {
-                ReleaseCheck.Unchanged
-            }
-            if (result is ReleaseCheck.Found) {
-                release = result.release
-                if (state.value != SelfUpdate.Downloading) {
-                    state.value = if (result.release == null) SelfUpdate.Idle else SelfUpdate.Available
+        synchronized(lock) {
+            if (work?.isActive == true || state.value == SelfUpdate.Downloading || state.value == SelfUpdate.Installing) return
+            if (now() < nextCheckAt) return
+            work = scope.launch {
+                val result = try {
+                    checkRelease()
+                } catch (_: IOException) {
+                    ReleaseCheck.Unchanged
+                } catch (_: JSONException) {
+                    ReleaseCheck.Unchanged
+                }
+                if (result is ReleaseCheck.Found) {
+                    release = result.release
+                    if (state.value != SelfUpdate.Downloading) {
+                        state.value = if (result.release == null) SelfUpdate.Idle else SelfUpdate.Available
+                    }
                 }
             }
         }
     }
 
     fun update() {
-        if (release == null) return
-        if (state.value != SelfUpdate.Available && state.value !is SelfUpdate.Failed) return
-        val checking = work
-        state.value = SelfUpdate.Downloading
-        work = scope.launch {
-            checking?.join()
-            val newer = release
-            if (newer == null) {
-                state.value = SelfUpdate.Idle
-                return@launch
+        synchronized(lock) {
+            if (release == null) return
+            if (state.value != SelfUpdate.Available && state.value !is SelfUpdate.Failed) return
+            val checking = work
+            state.value = SelfUpdate.Downloading
+            work = scope.launch {
+                checking?.join()
+                val newer = release
+                if (newer == null) {
+                    state.value = SelfUpdate.Idle
+                    return@launch
+                }
+                if (download(newer)) install(newer)
             }
-            if (download(newer)) install(newer)
         }
     }
 
@@ -102,7 +112,7 @@ class SelfUpdater(
         }
         val headers = etag?.let { GITHUB_HEADERS + (IF_NONE_MATCH to it) } ?: GITHUB_HEADERS
         val request = Request.Builder().url(RELEASE_URL).headers(headers.toHeaders()).build()
-        calls.newCall(request).execute().use { response ->
+        executeCancellable(request) { response ->
             when (response.code) {
                 HttpURLConnection.HTTP_NOT_MODIFIED -> {
                     nextCheckAt = nextCheckUntil(response)
@@ -114,8 +124,9 @@ class SelfUpdater(
                         ?: throw IOException("No $APK_NAME in the release")
                     val digest = if (asset.isNull("digest")) "" else asset.getString("digest")
                     if (!digest.startsWith("sha256:")) throw IOException("Missing digest for $APK_NAME")
-                    val newer = Release(asset.getString("browser_download_url"), digest)
-                        .takeIf { it.digest != installed }
+                    val downloadUrl = asset.getString("browser_download_url")
+                    if (!isHttpsUrl(downloadUrl)) throw IOException("Insecure download URL")
+                    val newer = Release(downloadUrl, digest).takeIf { it.digest != installed }
                     response.header(ETAG)?.let { etag = it }
                     nextCheckAt = nextCheckUntil(response)
                     ReleaseCheck.Found(newer)
@@ -140,6 +151,9 @@ class SelfUpdater(
                     }
                 } == release.digest
             }
+        } catch (exception: CancellationException) {
+            apk.delete()
+            throw exception
         } catch (exception: IOException) {
             apk.delete()
             state.value = SelfUpdate.Failed(exception.errorCode())
@@ -190,12 +204,30 @@ class SelfUpdater(
         return null
     }
 
-    private fun <T> fetch(url: String, read: (Response) -> T): T {
+    private suspend fun <T> fetch(url: String, read: (Response) -> T): T {
+        if (!isHttpsUrl(url)) throw IOException("Insecure download URL")
         val request = Request.Builder().url(url).build()
-        return calls.newCall(request).execute().use { response ->
+        return executeCancellable(request) { response ->
             if (!response.isSuccessful) throw HttpStatusException(response.code)
             read(response)
         }
+    }
+
+    private suspend fun <T> executeCancellable(request: Request, read: (Response) -> T): T {
+        val call = calls.newCall(request)
+        val onCancel = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        return try {
+            call.execute().use(read)
+        } finally {
+            onCancel?.dispose()
+        }
+    }
+
+    private fun isHttpsUrl(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrEmpty()
     }
 
     private companion object {

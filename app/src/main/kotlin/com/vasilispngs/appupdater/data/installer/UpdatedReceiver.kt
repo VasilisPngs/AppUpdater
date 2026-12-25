@@ -7,10 +7,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.vasilispngs.appupdater.AppUpdaterApplication
 import com.vasilispngs.appupdater.MainActivity
 import com.vasilispngs.appupdater.R
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -18,7 +18,7 @@ class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        (context.applicationContext as AppUpdaterApplication).container.scope.launch(Dispatchers.IO) {
             try {
                 if (!context.consumeSelfUpdate()) return@launch
                 context.createUpdatesChannel()

@@ -17,6 +17,7 @@ import com.vasilispngs.appupdater.data.installer.SelfUpdater
 import com.vasilispngs.appupdater.data.play.PlayCatalog
 import com.vasilispngs.appupdater.data.preferences.AppPreferences
 import com.vasilispngs.appupdater.data.repository.AppUpdateRepository
+import com.vasilispngs.appupdater.ui.AppIconCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,11 +29,17 @@ class AppUpdaterApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ComposeMaterial3Flags.isSnackbarStylingFixEnabled = true
+        ComposeMaterial3Flags.isPrecisionPointerComponentSizingEnabled = true
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) AppIconCache.trim()
     }
 }
 
 class AppContainer(context: Context) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val playCatalog = PlayCatalog(
         lazy { OkHttpEngine(SharedHttpClient.instance) },
         lazy { DeviceRegistry.parse(PLAY_DEVICE, NativeDeviceProperties.read(context)) }

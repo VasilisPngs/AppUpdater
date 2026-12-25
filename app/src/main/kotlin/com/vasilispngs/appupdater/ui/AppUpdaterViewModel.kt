@@ -194,20 +194,22 @@ class AppUpdaterViewModel(
                 is ScanStatus.Success -> status.updates
                 is ScanStatus.Error -> status.partialUpdates
             }
-            scannedPackages = if (status is ScanStatus.Success) {
-                appsToCheck.mapTo(HashSet()) { it.packageName }
-            } else {
-                found.mapTo(HashSet()) { it.packageName }
-            }
-            rawUpdates = found
             val problems = (status as? ScanStatus.Error)?.problems.orEmpty()
-            state.update { current ->
-                current.copy(
-                    scanning = false,
-                    loaded = true,
-                    problems = problems,
-                    updates = rawUpdates.visible(current.installedApps, current.includeDisabledApps, current.ignoredPackages)
-                )
+            installedAppsLock.withLock {
+                scannedPackages = if (status is ScanStatus.Success) {
+                    appsToCheck.mapTo(HashSet()) { it.packageName }
+                } else {
+                    found.mapTo(HashSet()) { it.packageName }
+                }
+                rawUpdates = found.pending(state.value.installedApps)
+                state.update { current ->
+                    current.copy(
+                        scanning = false,
+                        loaded = true,
+                        problems = problems,
+                        updates = rawUpdates.visible(current.installedApps, current.includeDisabledApps, current.ignoredPackages)
+                    )
+                }
             }
         }
         scanJob = job
@@ -241,19 +243,21 @@ class AppUpdaterViewModel(
                 is ScanStatus.Error -> status.partialUpdates
             }
             pendingAdditional.removeAll(checked)
-            scannedPackages = scannedPackages + if (status is ScanStatus.Success) {
-                checked
-            } else {
-                found.mapTo(HashSet()) { it.packageName }
-            }
-            rawUpdates = rawUpdates.mergeScan(checked, found)
-            state.update { current ->
-                current.copy(
-                    scanning = false,
-                    loaded = true,
-                    problems = if (status is ScanStatus.Error) (current.problems + status.problems).distinct() else current.problems,
-                    updates = rawUpdates.visible(current.installedApps, current.includeDisabledApps, current.ignoredPackages)
-                )
+            installedAppsLock.withLock {
+                scannedPackages = scannedPackages + if (status is ScanStatus.Success) {
+                    checked
+                } else {
+                    found.mapTo(HashSet()) { it.packageName }
+                }
+                rawUpdates = rawUpdates.mergeScan(checked, found).pending(state.value.installedApps)
+                state.update { current ->
+                    current.copy(
+                        scanning = false,
+                        loaded = true,
+                        problems = if (status is ScanStatus.Error) (current.problems + status.problems).distinct() else current.problems,
+                        updates = rawUpdates.visible(current.installedApps, current.includeDisabledApps, current.ignoredPackages)
+                    )
+                }
             }
         }
     }
@@ -265,7 +269,9 @@ class AppUpdaterViewModel(
         installs.installBundle(uri) { packageName, versionCode ->
             val current = state.value
             if (current.loaded) {
-                rawUpdates.pending(current.installedApps).offersFromApkMirror(packageName, versionCode)
+                installedAppsLock.withLock {
+                    rawUpdates.pending(state.value.installedApps).offersFromApkMirror(packageName, versionCode)
+                }
             } else {
                 val installed = repository.getInstalledApp(packageName)
                 installed != null && repository.offersFromApkMirror(installed, versionCode)

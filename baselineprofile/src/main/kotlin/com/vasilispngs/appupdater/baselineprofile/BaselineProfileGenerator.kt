@@ -23,7 +23,7 @@ class BaselineProfileGenerator {
         pressHome()
         startActivityAndWait()
         uiAutomator {
-            onElement { textAsString() == "Settings" }.click()
+            onElement { contentDescription?.toString() == "Settings" }.click()
             onElement { textAsString() == "Ignored apps" }.click()
             pressBack()
             onElement { textAsString() == "Theme" }.click()
