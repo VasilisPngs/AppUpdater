@@ -88,7 +88,7 @@ class AccessibilityTest {
         val chrome = entry("Chrome")
         show(loaded(chrome, ignoredPackages = setOf(chrome.first.packageName)), SelfUpdate.Idle)
 
-        compose.onNodeWithText(string(R.string.settings)).performClick()
+        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
         checkLightAndDark("settings")
         compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
         checkLightAndDark("settings_ignored")

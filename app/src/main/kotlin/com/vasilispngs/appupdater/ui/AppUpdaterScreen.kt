@@ -54,7 +54,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -63,7 +62,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
@@ -71,7 +69,6 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FadeThroughNavigationTransitions
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
 import androidx.compose.material3.Icon
@@ -108,10 +105,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -159,7 +152,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -178,7 +170,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
 import androidx.window.core.layout.WindowSizeClass
 import com.vasilispngs.appupdater.R
@@ -231,7 +222,6 @@ private const val INSTALL_TYPE = "install"
 private const val UPDATE_TYPE = "update"
 private const val PACKAGE_TYPE = "package"
 private const val IGNORED_TYPE = "ignored"
-private const val TAB_METADATA = "tab"
 
 @Serializable
 private sealed interface Screen : NavKey {
@@ -247,21 +237,6 @@ private sealed interface Screen : NavKey {
     @Serializable
     data object IgnoredApps : Screen
 }
-
-private fun Screen.tab(): Screen = if (this == Screen.Settings || this == Screen.IgnoredApps) Screen.Settings else Screen.Updates
-
-private fun <T : Any> Scene<T>.tab(): Any? = entries.lastOrNull()?.metadata?.get(TAB_METADATA)
-
-private class TopLevelItem(
-    @StringRes val labelRes: Int,
-    @DrawableRes val iconRes: Int,
-    @DrawableRes val selectedIconRes: Int
-)
-
-private val TopLevelItems = mapOf(
-    Screen.Updates to TopLevelItem(R.string.updates, R.drawable.ic_updates, R.drawable.ic_updates_filled),
-    Screen.Settings to TopLevelItem(R.string.settings, R.drawable.ic_settings, R.drawable.ic_settings_filled)
-)
 
 @get:StringRes
 private val ThemeMode.labelRes: Int
@@ -457,7 +432,6 @@ internal fun AppUpdaterScreen(
 ) {
     val backStack = rememberSerializable(serializer = serializer()) { NavBackStack<Screen>(Screen.Updates) }
     val current = backStack.last()
-    val topLevel = current.tab()
     val updatesListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
     val packagesListState = rememberLazyListState()
@@ -470,10 +444,10 @@ internal fun AppUpdaterScreen(
     val settingsFocus = remember { FocusRequester() }
     val packagesFocus = remember { FocusRequester() }
     val ignoredFocus = remember { FocusRequester() }
-    val navigationFocus = remember { FocusRequester() }
+    val updatesTopBarFocus = remember { FocusRequester() }
+    val ignoredBackFocus = remember { FocusRequester() }
     val snackbarFocus = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
-    val coroutineScope = rememberCoroutineScope()
     var themeDialog by rememberSaveable { mutableStateOf(false) }
     val resources = LocalResources.current
 
@@ -519,36 +493,15 @@ internal fun AppUpdaterScreen(
 
     LaunchedEffect(uiState.loaded) {
         if (uiState.loaded && current == Screen.Updates && inputModeManager.inputMode == InputMode.Keyboard) {
-            val target = if (updates.isNotEmpty() || uiState.problems.isNotEmpty()) updatesFocus else navigationFocus
+            val target = if (updates.isNotEmpty() || uiState.problems.isNotEmpty()) updatesFocus else updatesTopBarFocus
             target.requestFocus()
         }
     }
 
-    val activeListState = when (current) {
-        Screen.Updates -> updatesListState
-        Screen.Settings -> settingsListState
-        Screen.Packages -> packagesListState
-        Screen.IgnoredApps -> ignoredListState
-    }
-    val activeBarState = when (current) {
-        Screen.Updates -> updatesBarState
-        Screen.Settings -> settingsBarState
-        Screen.Packages -> packagesBarState
-        Screen.IgnoredApps -> ignoredBarState
-    }
-    val activeFocus = when (current) {
-        Screen.Updates -> updatesFocus
-        Screen.Settings -> settingsFocus
-        Screen.Packages -> packagesFocus
-        Screen.IgnoredApps -> ignoredFocus
-    }
-    val activeContent = when (current) {
-        Screen.Updates -> hasUpdatesContent
-        Screen.Settings -> true
-        Screen.Packages -> hasPackagesContent
-        Screen.IgnoredApps -> hasIgnoredContent
-    }
     val goBack: () -> Unit = { backStack.removeLastOrNull() }
+    val openSettings: () -> Unit = {
+        if (backStack.last() != Screen.Settings) backStack.add(Screen.Settings)
+    }
     val openPackages: () -> Unit = {
         if (backStack.last() != Screen.Packages) backStack.add(Screen.Packages)
     }
@@ -558,27 +511,15 @@ internal fun AppUpdaterScreen(
     val pickBundle: () -> Unit = {
         if (onPickBundle != null) onPickBundle(openPackages) else openPackages()
     }
-    val navigate: (Screen) -> Unit = { screen ->
-        if (screen != current) {
-            backStack.subList(1, backStack.size).clear()
-            if (screen != Screen.Updates) backStack.add(screen)
-        } else {
-            coroutineScope.reveal(activeListState, activeBarState)
-        }
-    }
     val windowInfo = currentWindowAdaptiveInfoV2()
-    val navigationSuiteType = NavigationSuiteScaffoldDefaults.navigationSuiteType(windowInfo)
     val margin = if (windowInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)) {
         WideMargin
     } else {
         CompactMargin
     }
-    val navigationBar = navigationSuiteType == NavigationSuiteType.ShortNavigationBarCompact ||
-        navigationSuiteType == NavigationSuiteType.ShortNavigationBarMedium
     val window = LocalWindow.current
-    val navigationBarScrim = !navigationBar && WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0
+    val navigationBarScrim = WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0
     SideEffect(window, navigationBarScrim) { window?.isNavigationBarContrastEnforced = navigationBarScrim }
-    val updatesAvailable = pluralStringResource(R.plurals.updates_available, updates.size, updates.size)
 
     val television = isTelevision()
     val overscan = if (television) {
@@ -587,274 +528,220 @@ internal fun AppUpdaterScreen(
         WindowInsets(0)
     }
 
-    NavigationSuiteScaffold(
-        navigationItems = {
-            TopLevelItems.forEach { (screen, item) ->
-                val selected = screen == topLevel
-                NavigationSuiteItem(
-                    selected = selected,
-                    onClick = { navigate(screen) },
-                    icon = {
-                        Icon(
-                            painter = painterResource(if (selected) item.selectedIconRes else item.iconRes),
-                            contentDescription = null
-                        )
-                    },
-                    label = { Text(text = stringResource(item.labelRes)) },
-                    navigationSuiteType = navigationSuiteType,
-                    badge = if (screen == Screen.Updates && updates.isNotEmpty()) {
-                        {
-                            Badge {
-                                Text(
-                                    text = "${updates.size}",
-                                    modifier = Modifier.semantics { contentDescription = updatesAvailable }
+    val content: @Composable (Screen) -> Unit = { screen ->
+        val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+            state = when (screen) {
+                Screen.Updates -> updatesBarState
+                Screen.Settings -> settingsBarState
+                Screen.Packages -> packagesBarState
+                Screen.IgnoredApps -> ignoredBarState
+            }
+        )
+        val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+        var consumedInsets by remember { mutableStateOf(WindowInsets(0)) }
+        var snackbarHeight by remember { mutableIntStateOf(0) }
+        BoxWithConstraints(modifier = Modifier.onConsumedWindowInsetsChanged { consumedInsets = it }) {
+            val layoutDirection = LocalLayoutDirection.current
+            val insets = contentInsets.exclude(consumedInsets).asPaddingValues()
+            val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
+            val sideMargin = ((safeWidth - MaxListWidth) / 2).coerceAtLeast(margin)
+            val barSidePadding = (sideMargin - CompactMargin).coerceAtLeast(0.dp)
+            val updatesDown = when {
+                hasUpdatesContent -> updatesFocus
+                snackbarAction -> snackbarFocus
+                else -> FocusRequester.Default
+            }
+            val packagesDown = when {
+                hasPackagesContent -> packagesFocus
+                snackbarAction -> snackbarFocus
+                else -> FocusRequester.Default
+            }
+            val ignoredDown = when {
+                hasIgnoredContent -> ignoredFocus
+                snackbarAction -> snackbarFocus
+                else -> FocusRequester.Default
+            }
+            Scaffold(
+                topBar = {
+                    MediumFlexibleTopAppBar(
+                        title = {
+                            val titleRes = when (screen) {
+                                Screen.Updates -> R.string.app_name
+                                Screen.Settings -> R.string.settings
+                                Screen.Packages -> R.string.install_bundle
+                                Screen.IgnoredApps -> R.string.ignored_apps
+                            }
+                            Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        navigationIcon = {
+                            if (screen != Screen.Updates) {
+                                BarAction(
+                                    icon = R.drawable.ic_arrow_back,
+                                    label = stringResource(R.string.back),
+                                    onClick = goBack,
+                                    modifier = Modifier
+                                        .then(if (screen == Screen.IgnoredApps) Modifier.focusRequester(ignoredBackFocus) else Modifier)
+                                        .focusProperties {
+                                            down = when (screen) {
+                                                Screen.Settings -> settingsFocus
+                                                Screen.Packages -> packagesDown
+                                                Screen.IgnoredApps -> ignoredDown
+                                                Screen.Updates -> FocusRequester.Default
+                                            }
+                                        }
                                 )
                             }
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .then(if (selected) Modifier.focusRequester(navigationFocus) else Modifier)
-                        .focusProperties {
-                            val first = screen == TopLevelItems.keys.first()
-                            val last = screen == TopLevelItems.keys.last()
-                            val contentTarget = when {
-                                activeContent -> activeFocus
-                                snackbarAction -> snackbarFocus
-                                else -> FocusRequester.Default
-                            }
-                            if (navigationBar) {
-                                up = contentTarget
-                                if (first) start = FocusRequester.Cancel
-                                if (last) end = FocusRequester.Cancel
-                            } else {
-                                end = contentTarget
-                                if (first) up = FocusRequester.Cancel
-                                if (last) down = if (snackbarAction) snackbarFocus else FocusRequester.Cancel
-                            }
-                        }
-                )
-            }
-        },
-        modifier = modifier.windowInsetsPadding(overscan.only(WindowInsetsSides.Start)),
-        navigationSuiteType = navigationSuiteType
-    ) {
-        val content: @Composable (Screen) -> Unit = { screen ->
-            val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
-                state = when (screen) {
-                    Screen.Updates -> updatesBarState
-                    Screen.Settings -> settingsBarState
-                    Screen.Packages -> packagesBarState
-                    Screen.IgnoredApps -> ignoredBarState
-                }
-            )
-            val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
-            var consumedInsets by remember { mutableStateOf(WindowInsets(0)) }
-            var snackbarHeight by remember { mutableIntStateOf(0) }
-            BoxWithConstraints(modifier = Modifier.onConsumedWindowInsetsChanged { consumedInsets = it }) {
-                val layoutDirection = LocalLayoutDirection.current
-                val insets = contentInsets.exclude(consumedInsets).asPaddingValues()
-                val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
-                val sideMargin = ((safeWidth - MaxListWidth) / 2).coerceAtLeast(margin)
-                val barSidePadding = (sideMargin - CompactMargin).coerceAtLeast(0.dp)
-                val updatesDown = when {
-                    hasUpdatesContent -> updatesFocus
-                    snackbarAction -> snackbarFocus
-                    else -> FocusRequester.Default
-                }
-                val packagesDown = when {
-                    hasPackagesContent -> packagesFocus
-                    snackbarAction -> snackbarFocus
-                    else -> FocusRequester.Default
-                }
-                val ignoredDown = when {
-                    hasIgnoredContent -> ignoredFocus
-                    snackbarAction -> snackbarFocus
-                    else -> FocusRequester.Default
-                }
-                Scaffold(
-                    topBar = {
-                        MediumFlexibleTopAppBar(
-                            title = {
-                                val titleRes = when (screen) {
-                                    Screen.Updates -> R.string.app_name
-                                    Screen.Settings -> R.string.settings
-                                    Screen.Packages -> R.string.install_bundle
-                                    Screen.IgnoredApps -> R.string.ignored_apps
-                                }
-                                Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            navigationIcon = {
-                                if (screen == Screen.Packages || screen == Screen.IgnoredApps) {
-                                    BarAction(
-                                        icon = R.drawable.ic_arrow_back,
-                                        label = stringResource(R.string.back),
-                                        onClick = goBack,
-                                        modifier = Modifier.focusProperties {
-                                            down = if (screen == Screen.Packages) packagesDown else ignoredDown
-                                        }
-                                    )
-                                }
-                            },
-                            actions = {
-                                when (screen) {
-                                    Screen.Updates -> {
-                                        val toUpdates = Modifier.focusProperties { down = updatesDown }
+                        },
+                        actions = {
+                            when (screen) {
+                                Screen.Updates -> {
+                                    val toUpdates = Modifier.focusProperties { down = updatesDown }
+                                    if (television || inputModeManager.inputMode == InputMode.Keyboard) {
                                         BarAction(
                                             icon = R.drawable.ic_refresh,
                                             label = stringResource(R.string.refresh),
                                             onClick = onRefresh,
                                             modifier = toUpdates
                                         )
-                                        BarAction(
-                                            icon = R.drawable.ic_apk_install,
-                                            label = stringResource(R.string.install_bundle),
-                                            onClick = pickBundle,
-                                            modifier = toUpdates
-                                        )
                                     }
-                                    Screen.Packages -> if (allFiles) {
-                                        BarAction(
-                                            icon = R.drawable.ic_refresh,
-                                            label = stringResource(R.string.refresh),
-                                            onClick = onLoadPackages,
-                                            modifier = Modifier.focusProperties { down = packagesDown }
-                                        )
-                                    }
-                                    Screen.Settings, Screen.IgnoredApps -> Unit
+                                    BarAction(
+                                        icon = R.drawable.ic_apk_install,
+                                        label = stringResource(R.string.install_bundle),
+                                        onClick = pickBundle,
+                                        modifier = toUpdates
+                                    )
+                                    BarAction(
+                                        icon = R.drawable.ic_settings_filled,
+                                        label = stringResource(R.string.settings),
+                                        onClick = openSettings,
+                                        modifier = toUpdates.focusRequester(updatesTopBarFocus)
+                                    )
                                 }
-                            },
-                            windowInsets = TopAppBarDefaults.windowInsets
-                                .add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                                .add(WindowInsets(left = barSidePadding, right = barSidePadding)),
-                            scrollBehavior = scrollBehavior
-                        )
-                    },
-                    snackbarHost = {
-                        Box(modifier = Modifier.onSizeChanged { snackbarHeight = it.height }) {
-                            if (screen == current) {
-                                SnackbarHost(
-                                    hostState = snackbarHostState,
-                                    modifier = Modifier.focusRequester(snackbarFocus)
-                                )
+                                Screen.Packages -> if (allFiles) {
+                                    BarAction(
+                                        icon = R.drawable.ic_refresh,
+                                        label = stringResource(R.string.refresh),
+                                        onClick = onLoadPackages,
+                                        modifier = Modifier.focusProperties { down = packagesDown }
+                                    )
+                                }
+                                Screen.Settings, Screen.IgnoredApps -> Unit
                             }
-                        }
-                    },
-                    contentWindowInsets = contentInsets
-                ) { padding ->
-                    val density = LocalDensity.current
-                    val contentPadding = PaddingValues(
-                        start = padding.calculateStartPadding(layoutDirection) + sideMargin,
-                        top = padding.calculateTopPadding(),
-                        end = padding.calculateEndPadding(layoutDirection) + sideMargin,
-                        bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
+                        },
+                        windowInsets = TopAppBarDefaults.windowInsets
+                            .add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .add(WindowInsets(left = barSidePadding, right = barSidePadding)),
+                        scrollBehavior = scrollBehavior
                     )
-                    val emptyMinHeight = (maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
-                    val platformScroll = LocalBringIntoViewSpec.current
-                    val focusScroll = remember(platformScroll, density) { FocusScroll(platformScroll, density) }
-                    SideEffect { focusScroll.padding = contentPadding }
-
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides focusScroll) {
-                        when (screen) {
-                            Screen.Updates -> UpdatesView(
-                                listState = updatesListState,
-                                barState = updatesBarState,
-                                nestedScroll = scrollBehavior.nestedScrollConnection,
-                                focus = updatesFocus,
-                                exitFocus = navigationFocus,
-                                contentPadding = contentPadding,
-                                emptyMinHeight = emptyMinHeight,
-                                loaded = uiState.loaded,
-                                loading = uiState.scanning && !uiState.loaded,
-                                refreshing = uiState.scanning && uiState.loaded,
-                                notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) },
-                                updates = updates,
-                                installs = uiState.installs,
-                                playInstalls = uiState.playInstalls,
-                                onApkMirror = onApkMirror,
-                                onPlay = onPlay,
-                                onPlayAll = onPlayAll,
-                                onCancelPlay = onCancelPlay,
-                                onCancelAllPlay = onCancelAllPlay,
-                                onIgnore = onIgnore,
-                                onRefresh = onRefresh
-                            )
-                            Screen.Settings -> SettingsView(
-                                listState = settingsListState,
-                                barState = settingsBarState,
-                                nestedScroll = scrollBehavior.nestedScrollConnection,
-                                focus = settingsFocus,
-                                contentPadding = contentPadding,
-                                themeMode = themeMode,
-                                includeDisabledApps = uiState.includeDisabledApps,
-                                ignoredAppsCount = ignoredApps.size,
-                                onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
-                                onIgnoredApps = openIgnoredApps,
-                                onTheme = { themeDialog = true }
-                            )
-                            Screen.IgnoredApps -> IgnoredAppsView(
-                                listState = ignoredListState,
-                                barState = ignoredBarState,
-                                nestedScroll = scrollBehavior.nestedScrollConnection,
-                                focus = ignoredFocus,
-                                exitFocus = navigationFocus,
-                                contentPadding = contentPadding,
-                                emptyMinHeight = emptyMinHeight,
-                                ignoredApps = ignoredApps,
-                                onUnignore = onUnignore
-                            )
-                            Screen.Packages -> PackagesView(
-                                listState = packagesListState,
-                                barState = packagesBarState,
-                                nestedScroll = scrollBehavior.nestedScrollConnection,
-                                focus = packagesFocus,
-                                contentPadding = contentPadding,
-                                emptyMinHeight = emptyMinHeight,
-                                allFiles = allFiles,
-                                onAllFiles = onAllFiles,
-                                packages = packages,
-                                storageChanges = storageChanges,
-                                onResume = onPackagesResume,
-                                onRefresh = onLoadPackages,
-                                onSelect = { uri ->
-                                    goBack()
-                                    onInstallPackage(uri)
-                                }
+                },
+                snackbarHost = {
+                    Box(modifier = Modifier.onSizeChanged { snackbarHeight = it.height }) {
+                        if (screen == current) {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier.focusRequester(snackbarFocus)
                             )
                         }
+                    }
+                },
+                contentWindowInsets = contentInsets
+            ) { padding ->
+                val density = LocalDensity.current
+                val contentPadding = PaddingValues(
+                    start = padding.calculateStartPadding(layoutDirection) + sideMargin,
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection) + sideMargin,
+                    bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
+                )
+                val emptyMinHeight = (maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
+                val platformScroll = LocalBringIntoViewSpec.current
+                val focusScroll = remember(platformScroll, density) { FocusScroll(platformScroll, density) }
+                SideEffect { focusScroll.padding = contentPadding }
+
+                CompositionLocalProvider(LocalBringIntoViewSpec provides focusScroll) {
+                    when (screen) {
+                        Screen.Updates -> UpdatesView(
+                            listState = updatesListState,
+                            barState = updatesBarState,
+                            nestedScroll = scrollBehavior.nestedScrollConnection,
+                            focus = updatesFocus,
+                            exitFocus = updatesTopBarFocus,
+                            contentPadding = contentPadding,
+                            emptyMinHeight = emptyMinHeight,
+                            loaded = uiState.loaded,
+                            loading = uiState.scanning && !uiState.loaded,
+                            refreshing = uiState.scanning && uiState.loaded,
+                            notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) },
+                            updates = updates,
+                            installs = uiState.installs,
+                            playInstalls = uiState.playInstalls,
+                            onApkMirror = onApkMirror,
+                            onPlay = onPlay,
+                            onPlayAll = onPlayAll,
+                            onCancelPlay = onCancelPlay,
+                            onCancelAllPlay = onCancelAllPlay,
+                            onIgnore = onIgnore,
+                            onRefresh = onRefresh
+                        )
+                        Screen.Settings -> SettingsView(
+                            listState = settingsListState,
+                            barState = settingsBarState,
+                            nestedScroll = scrollBehavior.nestedScrollConnection,
+                            focus = settingsFocus,
+                            contentPadding = contentPadding,
+                            themeMode = themeMode,
+                            includeDisabledApps = uiState.includeDisabledApps,
+                            ignoredAppsCount = ignoredApps.size,
+                            onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
+                            onIgnoredApps = openIgnoredApps,
+                            onTheme = { themeDialog = true }
+                        )
+                        Screen.IgnoredApps -> IgnoredAppsView(
+                            listState = ignoredListState,
+                            barState = ignoredBarState,
+                            nestedScroll = scrollBehavior.nestedScrollConnection,
+                            focus = ignoredFocus,
+                            exitFocus = ignoredBackFocus,
+                            contentPadding = contentPadding,
+                            emptyMinHeight = emptyMinHeight,
+                            ignoredApps = ignoredApps,
+                            onUnignore = onUnignore
+                        )
+                        Screen.Packages -> PackagesView(
+                            listState = packagesListState,
+                            barState = packagesBarState,
+                            nestedScroll = scrollBehavior.nestedScrollConnection,
+                            focus = packagesFocus,
+                            contentPadding = contentPadding,
+                            emptyMinHeight = emptyMinHeight,
+                            allFiles = allFiles,
+                            onAllFiles = onAllFiles,
+                            packages = packages,
+                            storageChanges = storageChanges,
+                            onResume = onPackagesResume,
+                            onRefresh = onLoadPackages,
+                            onSelect = { uri ->
+                                goBack()
+                                onInstallPackage(uri)
+                            }
+                        )
                     }
                 }
             }
         }
-        val density = LocalDensity.current
-        val scrimColor = HorizontalSharedAxisNavigationTransitions.scrimColor
-        NavDisplay(
-            backStack = backStack,
-            onBack = goBack,
-            transitionSpec = {
-                if (initialState.tab() != targetState.tab()) {
-                    FadeThroughNavigationTransitions.transform()
-                } else {
-                    HorizontalSharedAxisNavigationTransitions.forwardTransform()
-                }
-            },
-            popTransitionSpec = {
-                if (initialState.tab() != targetState.tab()) {
-                    FadeThroughNavigationTransitions.transform()
-                } else {
-                    HorizontalSharedAxisNavigationTransitions.backwardTransform()
-                }
-            },
-            predictivePopTransformSpec = { backEvent ->
-                if (initialState.tab() != targetState.tab()) {
-                    FadeThroughNavigationTransitions.predictiveBackTransform(backEvent, density)
-                } else {
-                    HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(backEvent, density, scrimColor)
-                }
-            }
-        ) { screen -> NavEntry(screen, metadata = mapOf(TAB_METADATA to screen.tab()), content = content) }
     }
+    val density = LocalDensity.current
+    val scrimColor = HorizontalSharedAxisNavigationTransitions.scrimColor
+    NavDisplay(
+        backStack = backStack,
+        modifier = modifier,
+        onBack = goBack,
+        transitionSpec = { HorizontalSharedAxisNavigationTransitions.forwardTransform() },
+        popTransitionSpec = { HorizontalSharedAxisNavigationTransitions.backwardTransform() },
+        predictivePopTransformSpec = { backEvent ->
+            HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(backEvent, density, scrimColor)
+        }
+    ) { screen -> NavEntry(screen, content = content) }
 
     if (themeDialog) {
         ThemeDialog(
@@ -1151,6 +1038,10 @@ private fun SettingsView(
     val fade = motion.defaultEffectsSpec<Float>()
     val placement = motion.defaultSpatialSpec<IntOffset>()
     val reveal = rememberTopReveal(listState, barState)
+    val inputModeManager = LocalInputModeManager.current
+    LaunchedEffect(Unit) {
+        if (inputModeManager.inputMode == InputMode.Keyboard) focus.requestFocus()
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier

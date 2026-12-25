@@ -230,6 +230,31 @@ class SilentUpdateTest {
         assertEquals(SelfUpdate.Available, updater.status.value)
     }
 
+    @Test
+    fun `ignores releases with non-https download URLs`() = runTest(dispatcher) {
+        val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
+        context.applicationInfo.sourceDir = source.path
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(HttpURLConnection.HTTP_OK)
+                    .message("")
+                    .body(
+                        """{"assets":[{"name":"AppUpdater.apk","browser_download_url":"http://example.invalid/AppUpdater.apk","digest":"sha256:newer"}]}"""
+                            .toResponseBody()
+                    )
+                    .build()
+            }
+            .build()
+        val updater = SelfUpdater(context, this, installer, client, { 0L }, dispatcher)
+
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Idle, updater.status.value)
+    }
+
     private suspend fun TestScope.install(): Result<String> {
         val apk = ApkSource("base.apk", 3) { "apk".byteInputStream() }
         val result = async { installer.install(listOf(apk), packageName = PACKAGE) }

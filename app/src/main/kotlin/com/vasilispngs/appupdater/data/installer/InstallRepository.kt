@@ -15,6 +15,7 @@ import com.vasilispngs.appupdater.data.model.installEvent
 import com.vasilispngs.appupdater.data.play.playUpdateFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,9 +36,7 @@ class InstallRepository(
 ) {
     private val pendingBundles = ConcurrentHashMap.newKeySet<String>()
     private val bundleStates = MutableStateFlow<Map<String, InstallState>>(emptyMap())
-    private val playStates = MutableStateFlow(
-        PlayUpdateService.pendingPackages(context).associateWith { PlayInstall(null) }
-    )
+    private val playStates = MutableStateFlow<Map<String, PlayInstall>>(emptyMap())
     private val finished = Channel<InstallEvent>(Channel.BUFFERED)
 
     val bundles: StateFlow<Map<String, InstallState>> = bundleStates.asStateFlow()
@@ -46,7 +45,13 @@ class InstallRepository(
     val confirmation: StateFlow<Intent?> = packageInstaller.confirmation
 
     init {
-        scope.launch { bundleInstaller.cleanStale() }
+        scope.launch(Dispatchers.IO) {
+            val pending = PlayUpdateService.pendingPackages(context)
+            if (pending.isNotEmpty()) {
+                playStates.update { current -> pending.associateWith { PlayInstall(null) } + current }
+            }
+            bundleInstaller.cleanStale()
+        }
     }
 
     fun installBundle(uri: Uri, isSuggested: (suspend (String, Long) -> Boolean)? = null) {

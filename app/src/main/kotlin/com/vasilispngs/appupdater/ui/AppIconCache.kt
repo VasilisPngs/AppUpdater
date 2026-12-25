@@ -8,10 +8,11 @@ import androidx.core.graphics.drawable.toBitmap
 
 private const val HEAP_FRACTION = 8L
 private const val MIN_CACHE_BYTES = 4L * 1024 * 1024
+private const val MAX_CACHE_BYTES = 16L * 1024 * 1024
 private const val BYTES_PER_PIXEL = 4
 
 private val cacheBytes = (Runtime.getRuntime().maxMemory() / HEAP_FRACTION)
-    .coerceIn(MIN_CACHE_BYTES, Int.MAX_VALUE.toLong())
+    .coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
     .toInt()
 
 internal object AppIconCache {
@@ -27,6 +28,10 @@ internal object AppIconCache {
 
     fun evict(packageName: String) {
         cache.remove(packageName)
+    }
+
+    fun trim() {
+        cache.evictAll()
     }
 
     fun load(context: Context, packageName: String, sizePx: Int): ImageBitmap? =
