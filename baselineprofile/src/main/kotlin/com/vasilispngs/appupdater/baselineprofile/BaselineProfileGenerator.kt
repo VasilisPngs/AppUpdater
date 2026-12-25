@@ -27,7 +27,7 @@ class BaselineProfileGenerator {
             onElement { textAsString() == "Ignored apps" }.click()
             pressBack()
             onElement { textAsString() == "Theme" }.click()
-            onElement { textAsString() == "Cancel" }.click()
+            onElement { textAsString() == "OK" }.click()
             pressBack()
         }
     }
