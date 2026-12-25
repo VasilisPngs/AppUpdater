@@ -66,6 +66,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -76,6 +77,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.LoadingIndicator
@@ -94,6 +96,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
@@ -136,6 +139,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -678,7 +682,7 @@ internal fun AppUpdaterScreen(
                         TopAppBar(
                             title = {
                                 val titleRes = when (screen) {
-                                    Screen.Updates -> R.string.updates
+                                    Screen.Updates -> R.string.app_name
                                     Screen.Settings -> R.string.settings
                                     Screen.Packages -> R.string.install_bundle
                                     Screen.IgnoredApps -> R.string.ignored_apps
@@ -859,10 +863,7 @@ internal fun AppUpdaterScreen(
         ThemeDialog(
             current = themeMode,
             onDismiss = { themeDialog = false },
-            onSelect = { mode ->
-                themeDialog = false
-                onThemeChange(mode)
-            }
+            onSelect = onThemeChange
         )
     }
 }
@@ -1016,7 +1017,7 @@ private fun UpdatesView(
                         modifier = Modifier.animateItem(fade, placement, fade),
                         trailingContent = {
                             if (!allActive) {
-                                FilledTonalButton(
+                                Button(
                                     onClick = onPlayAll,
                                     shapes = ButtonDefaults.shapes(),
                                     modifier = playAllButtonModifier,
@@ -1076,7 +1077,7 @@ private fun UpdatesView(
                             message = notice,
                             modifier = emptyModifier
                         ) {
-                            FilledTonalButton(
+                            Button(
                                 onClick = onRefresh,
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = reveal.modifier
@@ -1184,7 +1185,13 @@ private fun SettingsView(
                 shapes = ListItemDefaults.segmentedShapes(0, 2),
                 colors = listItemColors(),
                 supportingContent = { Text(text = stringResource(R.string.disabled_apps_description)) },
-                trailingContent = { Switch(checked = includeDisabledApps, onCheckedChange = null) }
+                trailingContent = {
+                    Switch(
+                        checked = includeDisabledApps,
+                        onCheckedChange = null,
+                        thumbContent = { SwitchThumb(checked = includeDisabledApps) }
+                    )
+                }
             ) {
                 Text(text = stringResource(R.string.disabled_apps))
             }
@@ -1811,6 +1818,15 @@ private fun EmptyState(
 }
 
 @Composable
+private fun SwitchThumb(checked: Boolean) {
+    Icon(
+        painter = painterResource(if (checked) R.drawable.ic_check else R.drawable.ic_close),
+        contentDescription = null,
+        modifier = Modifier.size(SwitchDefaults.IconSize)
+    )
+}
+
+@Composable
 private fun ThemeDialog(
     current: ThemeMode,
     onDismiss: () -> Unit,
@@ -1818,13 +1834,23 @@ private fun ThemeDialog(
 ) {
     val parentInput = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
+    val colors = ListItemDefaults.colors(
+        containerColor = Color.Transparent,
+        selectedContainerColor = Color.Transparent,
+        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+        selectedLeadingContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    val rowPadding = PaddingValues(
+        top = ListItemDefaults.ContentPadding.calculateTopPadding(),
+        bottom = ListItemDefaults.ContentPadding.calculateBottomPadding()
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             val dialogInput = LocalInputModeManager.current
             TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(text = stringResource(R.string.cancel))
+                Text(text = stringResource(R.string.ok))
             }
             LaunchedEffect(Unit) {
                 if (parentInput.inputMode == InputMode.Keyboard || dialogInput.inputMode == InputMode.Keyboard) {
@@ -1834,17 +1860,14 @@ private fun ThemeDialog(
         },
         title = { Text(text = stringResource(R.string.theme)) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
-            ) {
-                ThemeMode.entries.forEachIndexed { index, mode ->
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                ThemeMode.entries.forEach { mode ->
                     val selected = mode == current
-                    SegmentedListItem(
+                    ListItem(
                         selected = selected,
                         onClick = { onSelect(mode) },
-                        shapes = ListItemDefaults.segmentedShapes(index, ThemeMode.entries.size),
-                        colors = listItemColors(),
+                        colors = colors,
+                        contentPadding = rowPadding,
                         modifier = if (selected) Modifier.focusRequester(focus) else Modifier,
                         leadingContent = { RadioButton(selected = selected, onClick = null) }
                     ) {
