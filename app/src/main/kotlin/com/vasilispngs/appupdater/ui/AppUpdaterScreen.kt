@@ -30,15 +30,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlexAlignItems
-import androidx.compose.foundation.layout.FlexBox
-import androidx.compose.foundation.layout.FlexJustifyContent
-import androidx.compose.foundation.layout.FlexWrap
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -68,6 +66,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FadeThroughNavigationTransitions
@@ -83,6 +84,7 @@ import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
@@ -102,7 +104,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.WavyProgressIndicatorDefaults
@@ -640,13 +641,7 @@ internal fun AppUpdaterScreen(
         navigationSuiteType = navigationSuiteType
     ) {
         val content: @Composable (Screen) -> Unit = { screen ->
-            val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(
-                scrollableState = when (screen) {
-                    Screen.Updates -> updatesListState
-                    Screen.Settings -> settingsListState
-                    Screen.Packages -> packagesListState
-                    Screen.IgnoredApps -> ignoredListState
-                },
+            val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
                 state = when (screen) {
                     Screen.Updates -> updatesBarState
                     Screen.Settings -> settingsBarState
@@ -662,6 +657,7 @@ internal fun AppUpdaterScreen(
                 val insets = contentInsets.exclude(consumedInsets).asPaddingValues()
                 val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
                 val sideMargin = ((safeWidth - MaxListWidth) / 2).coerceAtLeast(margin)
+                val barSidePadding = (sideMargin - CompactMargin).coerceAtLeast(0.dp)
                 val updatesDown = when {
                     hasUpdatesContent -> updatesFocus
                     snackbarAction -> snackbarFocus
@@ -679,7 +675,7 @@ internal fun AppUpdaterScreen(
                 }
                 Scaffold(
                     topBar = {
-                        TopAppBar(
+                        MediumFlexibleTopAppBar(
                             title = {
                                 val titleRes = when (screen) {
                                     Screen.Updates -> R.string.app_name
@@ -729,8 +725,9 @@ internal fun AppUpdaterScreen(
                                     Screen.Settings, Screen.IgnoredApps -> Unit
                                 }
                             },
-                            windowInsets = TopAppBarDefaults.windowInsets.add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End)),
-                            contentPadding = PaddingValues(horizontal = sideMargin - CompactMargin),
+                            windowInsets = TopAppBarDefaults.windowInsets
+                                .add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                                .add(WindowInsets(left = barSidePadding, right = barSidePadding)),
                             scrollBehavior = scrollBehavior
                         )
                     },
@@ -909,9 +906,12 @@ private fun UpdatesView(
     val showPlayAll = freePlayUpdates.size >= 2
     val allActive = idleFreePlay.isEmpty()
     val playAllWasFocused = playAllState.focused
-    val installStart = if (notice != null && updates.isNotEmpty()) 1 else 0
-    val playAllIndex = installStart + installList.size
-    val updateStart = playAllIndex + if (showPlayAll) 1 else 0
+    val showNotice = notice != null && updates.isNotEmpty()
+    val headerCount = (if (showNotice) 1 else 0) + installList.size
+    val installStart = if (showNotice) 1 else 0
+    val playAllColors = MaterialTheme.colorScheme.surfaceContainerHigh.let { container ->
+        ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container)
+    }
 
     val previous = cards.keys
     val lost = cards.focused?.takeIf { key -> updates.none { it.first.packageName == key } }
@@ -966,12 +966,14 @@ private fun UpdatesView(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
         ) {
-            if (notice != null && updates.isNotEmpty()) {
+            if (showNotice) {
                 item(key = NOTICE_KEY, contentType = NOTICE_KEY) {
                     SegmentedListItem(
-                        shapes = ListItemDefaults.segmentedShapes(0, updateStart + updates.size),
+                        shapes = ListItemDefaults.segmentedShapes(0, headerCount),
                         colors = listItemColors(),
-                        modifier = Modifier.animateItem(fade, placement, fade),
+                        modifier = Modifier
+                            .then(if (installList.isEmpty()) Modifier.padding(bottom = ContentMargin - ListItemDefaults.SegmentedGap) else Modifier)
+                            .animateItem(fade, placement, fade),
                         leadingContent = {
                             Icon(
                                 painter = painterResource(R.drawable.ic_warning),
@@ -991,9 +993,11 @@ private fun UpdatesView(
 
             itemsIndexed(installList, key = { _, install -> install.key }, contentType = { _, _ -> INSTALL_TYPE }) { index, (_, state) ->
                 SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(installStart + index, updateStart + updates.size),
+                    shapes = ListItemDefaults.segmentedShapes(installStart + index, headerCount),
                     colors = listItemColors(),
-                    modifier = Modifier.animateItem(fade, placement, fade),
+                    modifier = Modifier
+                        .then(if (index == installList.lastIndex && (showPlayAll || updates.isNotEmpty())) Modifier.padding(bottom = ContentMargin - ListItemDefaults.SegmentedGap) else Modifier)
+                        .animateItem(fade, placement, fade),
                     supportingContent = {
                         LinearWavyProgressIndicator(
                             modifier = Modifier
@@ -1012,9 +1016,11 @@ private fun UpdatesView(
                         .focusRequester(playAllFocus)
                         .onFocusChanged { playAllState.focused = it.isFocused }
                     SegmentedListItem(
-                        shapes = ListItemDefaults.segmentedShapes(playAllIndex, updateStart + updates.size),
-                        colors = listItemColors(),
-                        modifier = Modifier.animateItem(fade, placement, fade),
+                        shapes = ListItemDefaults.segmentedShapes(0, 1),
+                        colors = playAllColors,
+                        modifier = Modifier
+                            .padding(bottom = ContentMargin - ListItemDefaults.SegmentedGap)
+                            .animateItem(fade, placement, fade),
                         trailingContent = {
                             if (!allActive) {
                                 Button(
@@ -1097,7 +1103,7 @@ private fun UpdatesView(
                 UpdateItem(
                     app = app,
                     update = update,
-                    shapes = ListItemDefaults.segmentedShapes(updateStart + index, updateStart + updates.size),
+                    shapes = ListItemDefaults.segmentedShapes(index, updates.size),
                     install = playInstalls[app.packageName],
                     cards = cards,
                     context = context,
@@ -1680,77 +1686,142 @@ private fun UpdateItem(
                         )
                     }
                 }
-                FlexBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    config = {
-                        wrap(FlexWrap.Wrap)
-                        alignItems(FlexAlignItems.Center)
-                        justifyContent(FlexJustifyContent.End)
-                        gap(SmallSpacing)
-                    }
+                val playInteraction = remember { MutableInteractionSource() }
+                val apkMirrorInteraction = remember { MutableInteractionSource() }
+                val percent = remember { NumberFormat.getPercentInstance() }
+                val cancelLabel = install?.progress?.let {
+                    stringResource(R.string.cancel_progress, percent.format(it))
+                } ?: stringResource(R.string.cancel)
+                val playText = stringResource(if (bothSources) R.string.source_play else R.string.update)
+                val playSource = if (bothSources) {
+                    update.appName
+                } else {
+                    stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_play))
+                }
+                val apkMirrorText = stringResource(if (bothSources) R.string.source_apkmirror else R.string.update)
+                val apkMirrorSource = if (bothSources) {
+                    update.appName
+                } else {
+                    stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_apkmirror))
+                }
+                ButtonGroup(
+                    overflowIndicator = { menuState ->
+                        ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    BarAction(
-                        icon = R.drawable.ic_visibility_off,
-                        label = stringResource(R.string.ignore_app, update.appName),
-                        tooltip = stringResource(R.string.ignore),
-                        enabled = install == null,
-                        onClick = { onIgnore(packageName, update.appName) }
-                    )
                     if (install != null) {
-                        val percent = remember { NumberFormat.getPercentInstance() }
-                        val cancelLabel = install.progress?.let {
-                            stringResource(R.string.cancel_progress, percent.format(it))
-                        } ?: stringResource(R.string.cancel)
-                        OutlinedButton(
-                            onClick = { onCancelPlay(packageName) },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.focusRequester(playFocus),
-                            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = update.appName,
-                                modifier = Modifier.size(ButtonDefaults.iconSizeFor(ButtonDefaults.MinHeight))
-                            )
-                            Spacer(modifier = Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MinHeight)))
-                            Text(
-                                text = cancelLabel,
-                                style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
-                                maxLines = 1
-                            )
-                        }
-                    } else if (update.playUpdate != null) {
-                        SourceButton(
-                            text = stringResource(if (bothSources) R.string.source_play else R.string.update),
-                            icon = R.drawable.ic_source_play,
-                            source = if (bothSources) {
-                                update.appName
-                            } else {
-                                stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_play))
+                        customItem(
+                            buttonGroupContent = {
+                                OutlinedButton(
+                                    onClick = { onCancelPlay(packageName) },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = playInteraction,
+                                    modifier = Modifier
+                                        .focusRequester(playFocus)
+                                        .animateWidth(playInteraction),
+                                    contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = update.appName,
+                                        modifier = Modifier.size(ButtonDefaults.iconSizeFor(ButtonDefaults.MinHeight))
+                                    )
+                                    Spacer(modifier = Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MinHeight)))
+                                    Text(
+                                        text = cancelLabel,
+                                        style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
+                                        maxLines = 1
+                                    )
+                                }
                             },
-                            onClick = { onPlay(update) },
-                            modifier = Modifier.focusRequester(playFocus)
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(painter = painterResource(R.drawable.ic_close), contentDescription = null) },
+                                    text = { Text(text = cancelLabel) },
+                                    onClick = {
+                                        state.dismiss()
+                                        onCancelPlay(packageName)
+                                    }
+                                )
+                            }
+                        )
+                    } else if (update.playUpdate != null) {
+                        customItem(
+                            buttonGroupContent = {
+                                SourceButton(
+                                    text = playText,
+                                    icon = R.drawable.ic_source_play,
+                                    source = playSource,
+                                    onClick = { onPlay(update) },
+                                    interactionSource = playInteraction,
+                                    modifier = Modifier
+                                        .focusRequester(playFocus)
+                                        .animateWidth(playInteraction)
+                                )
+                            },
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(painter = painterResource(R.drawable.ic_source_play), contentDescription = null) },
+                                    text = { Text(text = playText) },
+                                    onClick = {
+                                        state.dismiss()
+                                        onPlay(update)
+                                    }
+                                )
+                            }
                         )
                     }
                     update.apkMirrorUrl?.let { url ->
-                        SourceButton(
-                            text = stringResource(if (bothSources) R.string.source_apkmirror else R.string.update),
-                            icon = R.drawable.ic_source_apkmirror,
-                            source = if (bothSources) {
-                                update.appName
-                            } else {
-                                stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_apkmirror))
+                        customItem(
+                            buttonGroupContent = {
+                                SourceButton(
+                                    text = apkMirrorText,
+                                    icon = R.drawable.ic_source_apkmirror,
+                                    source = apkMirrorSource,
+                                    enabled = install == null,
+                                    onClick = { onApkMirror(url) },
+                                    interactionSource = apkMirrorInteraction,
+                                    modifier = Modifier
+                                        .focusRequester(apkMirrorFocus)
+                                        .animateWidth(apkMirrorInteraction)
+                                )
                             },
-                            enabled = install == null,
-                            onClick = { onApkMirror(url) },
-                            modifier = Modifier.focusRequester(apkMirrorFocus)
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(painter = painterResource(R.drawable.ic_source_apkmirror), contentDescription = null) },
+                                    text = { Text(text = apkMirrorText) },
+                                    enabled = install == null,
+                                    onClick = {
+                                        state.dismiss()
+                                        onApkMirror(url)
+                                    }
+                                )
+                            }
                         )
                     }
                 }
             }
         }
     ) {
-        Text(text = update.appName, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = update.appName,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            BarAction(
+                icon = R.drawable.ic_visibility_off,
+                label = stringResource(R.string.ignore_app, update.appName),
+                tooltip = stringResource(R.string.ignore),
+                enabled = install == null,
+                onClick = { onIgnore(packageName, update.appName) }
+            )
+        }
     }
 }
 
@@ -1761,13 +1832,15 @@ private fun SourceButton(
     source: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null
 ) {
     FilledTonalButton(
         onClick = onClick,
         shapes = ButtonDefaults.shapes(),
         modifier = modifier,
         enabled = enabled,
+        interactionSource = interactionSource,
         contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true)
     ) {
         Icon(
@@ -1901,6 +1974,7 @@ private fun rememberTopReveal(listState: LazyListState, barState: TopAppBarState
 private fun CoroutineScope.reveal(listState: LazyListState, barState: TopAppBarState) {
     launch {
         listState.animateScrollToItem(0)
+        barState.heightOffset = 0f
         barState.contentOffset = 0f
     }
 }
