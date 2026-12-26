@@ -11,7 +11,8 @@ data class InstalledApp(
     val signatureSha256s: Set<String>,
     val historySha1s: Set<String>,
     val isEnabled: Boolean,
-    val isTelevisionBuild: Boolean
+    val isTelevisionBuild: Boolean,
+    val historySha256s: Set<String> = emptySet()
 )
 
 data class AppUpdateInfo(

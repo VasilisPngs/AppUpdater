@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import com.aurora.gplayapi.android.InstalledPatchBase
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.Delivery
 import com.aurora.gplayapi.model.PatchFormat
 import com.vasilispngs.appupdater.data.api.SharedHttpClient
 import com.vasilispngs.appupdater.data.model.ErrorCode
@@ -63,7 +64,10 @@ class PlayInstaller(
             } catch (_: IOException) {
                 null
             }
-            val app = catalog.files(packageName, versionCode, details.offerType, certificate, installed).apks()
+            val appDelivery = catalog.delivery(packageName, versionCode, details.offerType, certificate, installed)
+            if (appDelivery.versionCode in 1 until versionCode) throw FailureException(Failure.NotOffered)
+            val app = appDelivery.files.apks()
+            val appCookie = appDelivery.downloadCookieHeader()
             val bases = applicationInfo(packageName)?.let { info ->
                 app.mapNotNull { apk -> info.fileFor(apk)?.let(apk::patchBase)?.let { apk to it } }.toMap()
             }.orEmpty()
@@ -76,21 +80,22 @@ class PlayInstaller(
                     } else {
                         val libraryCertificate = packageManager.playCertificateHash(library.packageName)
                             ?: certificate.takeIf { sameVersion }
-                        catalog.files(library.packageName, code, LIBRARY_OFFER_TYPE, libraryCertificate).apks()
+                        val delivery = catalog.delivery(library.packageName, code, LIBRARY_OFFER_TYPE, libraryCertificate)
+                        delivery.files.apks() to delivery.downloadCookieHeader()
                     }
                 }
 
-            val apks = app + libraries.flatten()
+            val apks = app + libraries.flatMap { it.first }
             onSize(apks.sumOf { it.downloadSize(patched = it in bases) })
             val progress = Progress(apks.sumOf { it.size }.coerceAtLeast(1), onProgress)
-            libraries.forEach { files ->
-                val _ = packageInstaller.install(sources(files, progress.batch(files.size), activeCalls, cancelled)).getOrThrow()
+            libraries.forEach { (files, cookie) ->
+                val _ = packageInstaller.install(sources(files, progress.batch(files.size), activeCalls, cancelled, cookie)).getOrThrow()
             }
             val appBatch = progress.batch(app.size)
-            val attempt = packageInstaller.install(sources(app, appBatch, activeCalls, cancelled, bases), preapproved, packageName = packageName)
+            val attempt = packageInstaller.install(sources(app, appBatch, activeCalls, cancelled, appCookie, bases), preapproved, packageName = packageName)
             if (bases.isNotEmpty() && !cancelled.get() && attempt.exceptionOrNull().isPatchFailure()) {
                 onSize(apks.sumOf { it.downloadSize(patched = false) })
-                val _ = packageInstaller.install(sources(app, appBatch, activeCalls, cancelled), packageName = packageName).getOrThrow()
+                val _ = packageInstaller.install(sources(app, appBatch, activeCalls, cancelled, appCookie), packageName = packageName).getOrThrow()
             } else {
                 val _ = attempt.getOrThrow()
             }
@@ -112,19 +117,20 @@ class PlayInstaller(
         batch: Progress.Batch,
         activeCalls: MutableSet<Call>,
         cancelled: AtomicBoolean,
+        cookie: String?,
         bases: Map<AppFile, File> = emptyMap()
     ): List<ApkSource> =
         apks.mapIndexed { index, apk ->
             ApkSource(apk.name, apk.size) {
                 if (index == 0) batch.reset()
                 apk.verified(
-                    bases[apk]?.let { apk.downloadPatched(it, activeCalls, cancelled) } ?: apk.download(activeCalls, cancelled)
+                    bases[apk]?.let { apk.downloadPatched(it, activeCalls, cancelled, cookie) } ?: apk.download(activeCalls, cancelled, cookie)
                 ) { batch.advance(index, it) }
             }
         }
 
-    private fun AppFile.downloadPatched(base: File, activeCalls: MutableSet<Call>, cancelled: AtomicBoolean): InputStream? = try {
-        val response = fetch(checkNotNull(patch).url, activeCalls, cancelled, identity = true)
+    private fun AppFile.downloadPatched(base: File, activeCalls: MutableSet<Call>, cancelled: AtomicBoolean, cookie: String?): InputStream? = try {
+        val response = fetch(checkNotNull(patch).url, activeCalls, cancelled, cookie, identity = true)
         if (response.isSuccessful) {
             response.body.byteStream().gunzipped()?.rebuild(base)
         } else {
@@ -138,10 +144,10 @@ class PlayInstaller(
         null
     }
 
-    private fun AppFile.download(activeCalls: MutableSet<Call>, cancelled: AtomicBoolean): InputStream {
+    private fun AppFile.download(activeCalls: MutableSet<Call>, cancelled: AtomicBoolean, cookie: String?): InputStream {
         if (compressedUrl.isNotEmpty()) {
             try {
-                val response = fetch(compressedUrl, activeCalls, cancelled, identity = true)
+                val response = fetch(compressedUrl, activeCalls, cancelled, cookie, identity = true)
                 if (response.isSuccessful) {
                     response.body.byteStream().gunzipped()?.let { return it }
                 } else {
@@ -153,7 +159,7 @@ class PlayInstaller(
                 if (cancelled.get()) throw CancellationException()
             }
         }
-        val response = fetch(url, activeCalls, cancelled)
+        val response = fetch(url, activeCalls, cancelled, cookie)
         if (!response.isSuccessful) {
             response.close()
             throw FailureException(Failure.PlayUnavailable, code = ErrorCode.Http(response.code))
@@ -161,10 +167,22 @@ class PlayInstaller(
         return response.body.byteStream()
     }
 
-    private fun fetch(url: String, activeCalls: MutableSet<Call>, cancelled: AtomicBoolean, identity: Boolean = false): Response {
+    private fun fetch(
+        url: String,
+        activeCalls: MutableSet<Call>,
+        cancelled: AtomicBoolean,
+        cookie: String?,
+        identity: Boolean = false
+    ): Response {
         if (cancelled.get()) throw CancellationException()
         val call = SharedHttpClient.instance.newCall(
-            Request.Builder().url(url).apply { if (identity) header("Accept-Encoding", "identity") }.build()
+            Request.Builder()
+                .url(url)
+                .apply {
+                    if (identity) header("Accept-Encoding", "identity")
+                    if (!cookie.isNullOrEmpty()) header("Cookie", cookie)
+                }
+                .build()
         )
         activeCalls.add(call)
         if (cancelled.get()) {
@@ -254,10 +272,15 @@ private fun File.digest(algorithm: String): String {
     return digest.digest().toHexString()
 }
 
+internal fun Delivery.downloadCookieHeader(): String? =
+    takeIf { type == 0L && downloadAuthCookies.isNotEmpty() }
+        ?.downloadAuthCookies
+        ?.joinToString("; ") { "${it.name}=${it.value}" }
+
 private fun AppFile.downloadSize(patched: Boolean): Long = when {
     patched -> checkNotNull(patch).maxSize
     compressedUrl.isEmpty() -> size
-    else -> compressedSize
+    else -> compressedSize.takeIf { it > 0L } ?: size
 }
 
 internal fun List<AppFile>.apks(): List<AppFile> {

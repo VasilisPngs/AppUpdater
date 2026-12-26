@@ -141,16 +141,8 @@ class AppUpdateRepository(
                 null
             }
         }.distinct()
-        val (confirmation, recoveredMirrorApps) = coroutineScope {
-            val confirmed = async {
-                confirmPlayUpdates(
-                    playApps.filter { app -> installedByPackage[app.packageName]?.let { playUpdate(app, it) } != null }
-                )
-            }
-            val recovered = async { recoverMirrorReleases(shadowedQueries) }
-            confirmed.await() to recovered.await()
-        }
-        val delivery = offerMirrorVersionsOnPlay(merge(apps, mirrorApps + recoveredMirrorApps, playApps, confirmation), playApps)
+        val recoveredMirrorApps = recoverMirrorReleases(shadowedQueries)
+        val delivery = offerMirrorVersionsOnPlay(merge(apps, mirrorApps + recoveredMirrorApps, playApps), playApps)
         val updates = delivery.updates.sortedWith(NEWEST_FIRST)
 
         val problems = buildList {
@@ -161,10 +153,9 @@ class AppUpdateRepository(
                 mirrorFailures.isNotEmpty() -> add(ScanProblem.ApkMirrorPartial(mirrorCode))
             }
             playResult.exceptionOrNull()?.let { add(ScanProblem.Play(it.playLookupFailure(), it.errorCode())) }
-            val unchecked = confirmation.unconfirmed + delivery.unchecked
-            if (unchecked.isNotEmpty()) {
-                val appLabels = unchecked.keys.map(packageManager::appLabel).sortedWith(String.CASE_INSENSITIVE_ORDER)
-                add(ScanProblem.PlayUnchecked(appLabels, unchecked.values.first().errorCode()))
+            if (delivery.unchecked.isNotEmpty()) {
+                val appLabels = delivery.unchecked.keys.map(packageManager::appLabel).sortedWith(String.CASE_INSENSITIVE_ORDER)
+                add(ScanProblem.PlayUnchecked(appLabels, delivery.unchecked.values.first().errorCode()))
             }
         }
 
@@ -174,7 +165,7 @@ class AppUpdateRepository(
     suspend fun offersFromApkMirror(installed: InstalledApp, versionCode: Long): Boolean = withContext(ioDispatcher) {
         if (installed.packageName == context.packageName || installed.versionCode >= versionCode) return@withContext false
         val mirrorApps = attempt { runInterruptible { client.appExists(listOf(installed.mirrorQuery())) } }.getOrNull().orEmpty()
-        val requiresTelevisionBuild = isTelevision
+        val requiresTelevisionBuild = isTelevision && installed.isTelevisionBuild
         val shadowed = mirrorApps.mapNotNull { mirrorApp ->
             if (selector.isFormFactorShadowed(mirrorApp, installed, requiresTelevisionBuild)) {
                 installed.mirrorQuery(version = mirrorApp.versionName)
@@ -211,25 +202,6 @@ class AppUpdateRepository(
         throw exception
     } catch (exception: Exception) {
         Result.failure(exception)
-    }
-
-    private suspend fun confirmPlayUpdates(candidates: List<App>): PlayConfirmation = coroutineScope {
-        val permits = Semaphore(PLAY_CONFIRMATIONS)
-        val results = candidates.filterNot { it.isTestBuild }.map { app ->
-            async {
-                app.packageName to permits.withPermit { attempt { playCatalog.details(app.packageName) } }
-            }
-        }.awaitAll()
-        val confirmed = results.mapNotNull { (packageName, result) ->
-            result.getOrNull()?.takeUnless { it.isTestBuild }?.let { packageName to it }
-        }
-        PlayConfirmation(
-            apps = confirmed.toMap(),
-            dates = confirmed.mapNotNull { (packageName, details) ->
-                parsePlayDate(details.updatedOn)?.let { packageName to it }
-            }.toMap(),
-            unconfirmed = results.mapNotNull { (packageName, result) -> result.exceptionOrNull()?.let { packageName to it } }.toMap()
-        )
     }
 
     private suspend fun offerMirrorVersionsOnPlay(updates: List<AppUpdateInfo>, playApps: List<App>): PlayDelivery =
@@ -269,18 +241,10 @@ class AppUpdateRepository(
             )
         }
 
-    private val App.isTestBuild: Boolean
-        get() = testingProgram?.isSubscribed == true || earlyAccess
-
-    private fun playUpdate(app: App, installed: InstalledApp): App? = app.takeIf {
-        matchesSignature(it, installed) && it.versionCode > installed.versionCode
-    }
-
     private fun merge(
         installed: List<InstalledApp>,
         mirrorApps: List<ApkMirrorApp>,
-        playApps: List<App>,
-        confirmation: PlayConfirmation
+        playApps: List<App>
     ): List<AppUpdateInfo> {
         val mirrorByPackage = mirrorApps.groupBy(ApkMirrorApp::packageName)
         val playByPackage = playApps.associateBy(App::packageName)
@@ -291,7 +255,7 @@ class AppUpdateRepository(
             val mirror = mirrorByPackage[app.packageName]
                 ?.mapNotNull { selector.select(it, app, requiresTelevisionBuild) }
                 ?.maxByOrNull { it.apk.versionCode }
-            val playUpdate = confirmation.apps[app.packageName]?.let { playUpdate(it, app) }
+            val playUpdate = play?.takeIf { it.versionCode > app.versionCode }
 
             when {
                 playUpdate != null && (mirror == null || playUpdate.versionCode >= mirror.apk.versionCode) -> AppUpdateInfo(
@@ -300,7 +264,7 @@ class AppUpdateRepository(
                     newVersionName = playUpdate.versionName,
                     newVersionCode = playUpdate.versionCode,
                     publishedAt = mirror?.takeIf { it.apk.versionCode == playUpdate.versionCode }?.publishedAt
-                        ?: confirmation.dates[app.packageName],
+                        ?: parsePlayDate(playUpdate.updatedOn),
                     apkMirrorUrl = null,
                     playAvailable = true,
                     playUpdate = PlayVersion(playUpdate.versionName, playUpdate.versionCode, !playUpdate.isFree)
@@ -322,8 +286,13 @@ class AppUpdateRepository(
 
     private fun matchesSignature(app: App, installed: InstalledApp): Boolean =
         app.certificateSetList.any { set ->
-            runCatching { Base64.getUrlDecoder().decode(set.certificateHash).toHexString() }.getOrNull() in installed.historySha1s
+            val sha1 = set.certificateHash.takeIf(String::isNotEmpty)?.decodeBase64UrlHex()
+            val sha256 = set.sha256.takeIf(String::isNotEmpty)?.decodeBase64UrlHex()
+            (sha1 != null && sha1 in installed.historySha1s) || (sha256 != null && sha256 in installed.historySha256s)
         }
+
+    private fun String.decodeBase64UrlHex(): String? =
+        runCatching { Base64.getUrlDecoder().decode(this).toHexString() }.getOrNull()
 
     private fun PackageInfo.toInstalledApp(televisionLaunchers: Set<String>): InstalledApp? {
         val appInfo = applicationInfo ?: return null
@@ -338,6 +307,7 @@ class AppUpdateRepository(
             signatureSha1s = signers.digests("SHA-1"),
             signatureSha256s = signers.digests("SHA-256"),
             historySha1s = history.digests("SHA-1"),
+            historySha256s = history.digests("SHA-256"),
             isEnabled = appInfo.enabled,
             isTelevisionBuild = packageName in televisionLaunchers ||
                 reqFeatures?.any { it.name == PackageManager.FEATURE_LEANBACK } == true
@@ -361,8 +331,6 @@ class AppUpdateRepository(
         const val PACKAGE_FLAGS = PackageManager.GET_SIGNING_CERTIFICATES
         const val PLAY_CONFIRMATIONS = 4
     }
-
-    private class PlayConfirmation(val apps: Map<String, App>, val dates: Map<String, Long>, val unconfirmed: Map<String, Throwable>)
 
     private class PlayDelivery(val updates: List<AppUpdateInfo>, val unchecked: Map<String, Throwable>)
 }
