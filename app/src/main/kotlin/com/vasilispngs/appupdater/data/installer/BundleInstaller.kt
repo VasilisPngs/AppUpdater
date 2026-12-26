@@ -97,16 +97,19 @@ class BundleInstaller(
         if (zip.getEntry(ANDROID_MANIFEST) != null) return emptyList()
         return zip.entries()
             .asSequence()
-            .filter { !it.isDirectory && it.name.endsWith(APK_SUFFIX, ignoreCase = true) }
+            .filter { !it.isDirectory && !isMetadataEntry(it.name) && it.name.endsWith(APK_SUFFIX, ignoreCase = true) }
             .toList()
     }
 
     internal fun sources(zip: ZipFile, archive: File, apkEntries: List<ZipEntry>): List<ApkSource> {
-        if (apkEntries.isEmpty()) return listOf(ApkSource(BASE_APK, archive.length()) { archive.inputStream() })
+        if (apkEntries.isEmpty()) {
+            if (zip.getEntry(ANDROID_MANIFEST) == null) throw FailureException(Failure.BadFile)
+            return listOf(ApkSource(BASE_APK, archive.length()) { archive.inputStream() })
+        }
 
         val seen = HashMap<String, Int>()
         return selectSplits(apkEntries).map { entry ->
-            val raw = entry.name.substringAfterLast('/').substringAfterLast('\\').replace('\u0000', '_')
+            val raw = entryFileName(entry.name).replace('\u0000', '_')
             val count = seen.merge(raw, 1, Int::plus) ?: 1
             val name = if (count == 1) raw else "${count}_$raw"
             ApkSource(name, entry.size) { zip.getInputStream(entry) }
@@ -135,7 +138,17 @@ class BundleInstaller(
         return required + pickAbi(abis) + pickDensity(densities) + pickLanguages(languages)
     }
 
-    private fun splitName(entryName: String): String = entryName.substringAfterLast('/').dropLast(APK_SUFFIX.length)
+    private fun entryFileName(entryName: String): String =
+        entryName.substringAfterLast('/').substringAfterLast('\\')
+
+    private fun isMetadataEntry(entryName: String): Boolean {
+        val normalized = entryName.replace('\\', '/')
+        return normalized.startsWith(MACOSX_PREFIX) ||
+            MACOSX_SEGMENT in normalized ||
+            entryFileName(entryName).startsWith(APPLE_DOUBLE_PREFIX)
+    }
+
+    private fun splitName(entryName: String): String = entryFileName(entryName).dropLast(APK_SUFFIX.length)
 
     private fun configQualifier(fileName: String, splitNames: Set<String>): String? {
         val module = fileName.substringBeforeLast(MODULE_CONFIG_INFIX, "")
@@ -190,7 +203,7 @@ class BundleInstaller(
         val candidates = apkEntries
             .filter { configQualifier(splitName(it.name), splitNames) == null }
             .sortedWith(
-                compareByDescending<ZipEntry> { it.name.substringAfterLast('/').equals(BASE_APK, ignoreCase = true) }
+                compareByDescending<ZipEntry> { entryFileName(it.name).equals(BASE_APK, ignoreCase = true) }
                     .thenByDescending { '.' in splitName(it.name) && !splitName(it.name).startsWith(SPLIT_PREFIX) }
             )
         val file = File(cache, "$ARCHIVE_PREFIX${System.nanoTime()}$APK_SUFFIX")
@@ -289,6 +302,9 @@ class BundleInstaller(
     private companion object {
         const val ANDROID_MANIFEST = "AndroidManifest.xml"
         const val APK_SUFFIX = ".apk"
+        const val MACOSX_PREFIX = "__MACOSX/"
+        const val MACOSX_SEGMENT = "/__MACOSX/"
+        const val APPLE_DOUBLE_PREFIX = "._"
         const val ARCHIVE_PREFIX = "bundle_"
         const val BASE_APK = "base.apk"
         const val SPLIT_PREFIX = "split_"
