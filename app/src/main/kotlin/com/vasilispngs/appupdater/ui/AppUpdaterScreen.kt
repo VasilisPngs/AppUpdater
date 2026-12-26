@@ -28,8 +28,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,7 +107,6 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -155,7 +152,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceAtLeast
@@ -651,78 +647,72 @@ internal fun AppUpdaterScreen(
                     bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
                 )
                 val emptyMinHeight = (maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
-                val platformScroll = LocalBringIntoViewSpec.current
-                val focusScroll = remember(platformScroll, density) { FocusScroll(platformScroll, density) }
-                SideEffect { focusScroll.padding = contentPadding }
-
-                CompositionLocalProvider(LocalBringIntoViewSpec provides focusScroll) {
-                    when (screen) {
-                        Screen.Updates -> UpdatesView(
-                            listState = updatesListState,
-                            barState = updatesBarState,
-                            nestedScroll = scrollBehavior.nestedScrollConnection,
-                            focus = updatesFocus,
-                            exitFocus = updatesTopBarFocus,
-                            contentPadding = contentPadding,
-                            emptyMinHeight = emptyMinHeight,
-                            loaded = uiState.loaded,
-                            loading = uiState.scanning && !uiState.loaded,
-                            refreshing = uiState.scanning && uiState.loaded,
-                            notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) },
-                            updates = updates,
-                            installs = uiState.installs,
-                            playInstalls = uiState.playInstalls,
-                            onApkMirror = onApkMirror,
-                            onPlay = onPlay,
-                            onPlayAll = onPlayAll,
-                            onCancelPlay = onCancelPlay,
-                            onCancelAllPlay = onCancelAllPlay,
-                            onIgnore = onIgnore,
-                            onRefresh = onRefresh
-                        )
-                        Screen.Settings -> SettingsView(
-                            listState = settingsListState,
-                            barState = settingsBarState,
-                            nestedScroll = scrollBehavior.nestedScrollConnection,
-                            focus = settingsFocus,
-                            contentPadding = contentPadding,
-                            themeMode = themeMode,
-                            includeDisabledApps = uiState.includeDisabledApps,
-                            ignoredAppsCount = ignoredApps.size,
-                            onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
-                            onIgnoredApps = openIgnoredApps,
-                            onTheme = { themeDialog = true }
-                        )
-                        Screen.IgnoredApps -> IgnoredAppsView(
-                            listState = ignoredListState,
-                            barState = ignoredBarState,
-                            nestedScroll = scrollBehavior.nestedScrollConnection,
-                            focus = ignoredFocus,
-                            exitFocus = ignoredBackFocus,
-                            contentPadding = contentPadding,
-                            emptyMinHeight = emptyMinHeight,
-                            ignoredApps = ignoredApps,
-                            onUnignore = onUnignore
-                        )
-                        Screen.Packages -> PackagesView(
-                            listState = packagesListState,
-                            barState = packagesBarState,
-                            nestedScroll = scrollBehavior.nestedScrollConnection,
-                            focus = packagesFocus,
-                            contentPadding = contentPadding,
-                            emptyMinHeight = emptyMinHeight,
-                            allFiles = allFiles,
-                            onAllFiles = onAllFiles,
-                            packages = packages,
-                            storageChanges = storageChanges,
-                            onResume = onPackagesResume,
-                            onRefresh = onLoadPackages,
-                            onSelect = { uri ->
-                                goBack()
-                                onInstallPackage(uri)
-                            }
-                        )
-                    }
+                when (screen) {
+                    Screen.Updates -> UpdatesView(
+                        listState = updatesListState,
+                        barState = updatesBarState,
+                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        focus = updatesFocus,
+                        exitFocus = updatesTopBarFocus,
+                        contentPadding = contentPadding,
+                        emptyMinHeight = emptyMinHeight,
+                        loaded = uiState.loaded,
+                        loading = uiState.scanning && !uiState.loaded,
+                        refreshing = uiState.scanning && uiState.loaded,
+                        notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) },
+                        updates = updates,
+                        installs = uiState.installs,
+                        playInstalls = uiState.playInstalls,
+                        onApkMirror = onApkMirror,
+                        onPlay = onPlay,
+                        onPlayAll = onPlayAll,
+                        onCancelPlay = onCancelPlay,
+                        onCancelAllPlay = onCancelAllPlay,
+                        onIgnore = onIgnore,
+                        onRefresh = onRefresh
+                    )
+                    Screen.Settings -> SettingsView(
+                        listState = settingsListState,
+                        barState = settingsBarState,
+                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        focus = settingsFocus,
+                        contentPadding = contentPadding,
+                        themeMode = themeMode,
+                        includeDisabledApps = uiState.includeDisabledApps,
+                        ignoredAppsCount = ignoredApps.size,
+                        onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
+                        onIgnoredApps = openIgnoredApps,
+                        onTheme = { themeDialog = true }
+                    )
+                    Screen.IgnoredApps -> IgnoredAppsView(
+                        listState = ignoredListState,
+                        barState = ignoredBarState,
+                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        focus = ignoredFocus,
+                        exitFocus = ignoredBackFocus,
+                        contentPadding = contentPadding,
+                        emptyMinHeight = emptyMinHeight,
+                        ignoredApps = ignoredApps,
+                        onUnignore = onUnignore
+                    )
+                    Screen.Packages -> PackagesView(
+                        listState = packagesListState,
+                        barState = packagesBarState,
+                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        focus = packagesFocus,
+                        contentPadding = contentPadding,
+                        emptyMinHeight = emptyMinHeight,
+                        allFiles = allFiles,
+                        onAllFiles = onAllFiles,
+                        packages = packages,
+                        storageChanges = storageChanges,
+                        onResume = onPackagesResume,
+                        onRefresh = onLoadPackages,
+                        onSelect = { uri ->
+                            goBack()
+                            onInstallPackage(uri)
+                        }
+                    )
                 }
             }
         }
@@ -1871,16 +1861,6 @@ private class CardFocus {
     var focused: String? = null
     var keys: List<String> = emptyList()
     val entries = HashMap<String, FocusRequester>()
-}
-
-private class FocusScroll(private val platform: BringIntoViewSpec, private val density: Density) : BringIntoViewSpec {
-    var padding = PaddingValues()
-
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val top = with(density) { padding.calculateTopPadding().toPx() }
-        val bottom = with(density) { padding.calculateBottomPadding().toPx() }
-        return platform.calculateScrollDistance(offset - top, size, containerSize - top - bottom)
-    }
 }
 
 internal fun InstallEvent.text(resources: Resources): String = when (this) {
