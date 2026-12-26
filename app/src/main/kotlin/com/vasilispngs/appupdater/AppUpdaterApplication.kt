@@ -2,6 +2,8 @@ package com.vasilispngs.appupdater
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material3.ComposeMaterial3Flags
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aurora.gplayapi.android.NativeDeviceProperties
@@ -25,9 +27,10 @@ import kotlinx.coroutines.SupervisorJob
 class AppUpdaterApplication : Application() {
     val container by lazy { AppContainer(this) }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
     override fun onCreate() {
         super.onCreate()
+        ComposeFoundationFlags.isLazyLayoutBringIntoViewContentPaddingEnabled = true
         ComposeMaterial3Flags.isSnackbarStylingFixEnabled = true
         ComposeMaterial3Flags.isPrecisionPointerComponentSizingEnabled = true
     }
