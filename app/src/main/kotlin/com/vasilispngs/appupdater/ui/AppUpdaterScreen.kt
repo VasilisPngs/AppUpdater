@@ -1039,22 +1039,6 @@ private fun SettingsView(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
     ) {
-        item(key = "appearance") {
-            SectionHeader(text = stringResource(R.string.appearance), modifier = Modifier.animateItem(fade, placement, fade))
-        }
-
-        item(key = "theme") {
-            SegmentedListItem(
-                onClick = onTheme,
-                shapes = ListItemDefaults.segmentedShapes(0, 1),
-                colors = listItemColors(),
-                modifier = reveal.modifier.animateItem(fade, placement, fade),
-                supportingContent = { Text(text = stringResource(themeMode.labelRes)) }
-            ) {
-                Text(text = stringResource(R.string.theme))
-            }
-        }
-
         item(key = "updates") {
             SectionHeader(text = stringResource(R.string.updates), modifier = Modifier.animateItem(fade, placement, fade))
         }
@@ -1063,7 +1047,7 @@ private fun SettingsView(
             SegmentedListItem(
                 checked = includeDisabledApps,
                 onCheckedChange = onIncludeDisabledAppsChange,
-                modifier = Modifier
+                modifier = reveal.modifier
                     .animateItem(fade, placement, fade)
                     .semantics { role = Role.Switch },
                 shapes = ListItemDefaults.segmentedShapes(0, 2),
@@ -1098,6 +1082,22 @@ private fun SettingsView(
                 }
             ) {
                 Text(text = stringResource(R.string.ignored_apps))
+            }
+        }
+
+        item(key = "appearance") {
+            SectionHeader(text = stringResource(R.string.appearance), modifier = Modifier.animateItem(fade, placement, fade))
+        }
+
+        item(key = "theme") {
+            SegmentedListItem(
+                onClick = onTheme,
+                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                colors = listItemColors(),
+                modifier = Modifier.animateItem(fade, placement, fade),
+                supportingContent = { Text(text = stringResource(themeMode.labelRes)) }
+            ) {
+                Text(text = stringResource(R.string.theme))
             }
         }
     }

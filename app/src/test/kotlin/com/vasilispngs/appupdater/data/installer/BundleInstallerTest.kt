@@ -15,6 +15,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -128,6 +129,56 @@ class BundleInstallerTest {
 
             assertEquals(listOf("base.apk", "2_base.apk"), sources.map(ApkSource::name))
             assertEquals(listOf(2, 3), sources.map { it.openStream().use { stream -> stream.readBytes().size } })
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-xxhdpi")
+    fun `skips macOS metadata entries and handles backslash split paths`() {
+        val bundle = temp.newFile("windows_macos.xapk")
+        ZipOutputStream(bundle.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("__MACOSX/._base.apk"))
+            zip.write(byteArrayOf(0))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("splits\\._split_config.arm64_v8a.apk"))
+            zip.write(byteArrayOf(0))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("splits\\base.apk"))
+            zip.write(byteArrayOf(1, 2))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("splits\\split_config.xxhdpi.apk"))
+            zip.write(byteArrayOf(3, 4))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("splits\\split_config.mdpi.apk"))
+            zip.write(byteArrayOf(5, 6))
+            zip.closeEntry()
+        }
+
+        ZipFile(bundle).use { zip ->
+            val entries = installer.apkEntries(zip)
+            val sources = installer.sources(zip, bundle, entries)
+
+            assertEquals(3, entries.size)
+            assertEquals(listOf("base.apk", "split_config.xxhdpi.apk"), sources.map(ApkSource::name))
+        }
+    }
+
+    @Test
+    fun `rejects a plain ZIP without AndroidManifest or APK entries as BadFile`() {
+        val archive = temp.newFile("notes.zip")
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("readme.txt"))
+            zip.write("hello".toByteArray())
+            zip.closeEntry()
+        }
+
+        ZipFile(archive).use { zip ->
+            val entries = installer.apkEntries(zip)
+            val exception = assertThrows(FailureException::class.java) {
+                installer.sources(zip, archive, entries)
+            }
+
+            assertEquals(Failure.BadFile, exception.failure)
         }
     }
 }

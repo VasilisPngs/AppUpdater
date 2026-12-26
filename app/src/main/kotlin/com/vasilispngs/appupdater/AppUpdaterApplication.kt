@@ -25,7 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class AppUpdaterApplication : Application() {
-    val container by lazy { AppContainer(this) }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val container by lazy { AppContainer(this, scope) }
 
     @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
     override fun onCreate() {
@@ -41,8 +42,10 @@ class AppUpdaterApplication : Application() {
     }
 }
 
-class AppContainer(context: Context) {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+class AppContainer(
+    context: Context,
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+) {
     private val playCatalog = PlayCatalog(
         lazy { OkHttpEngine(SharedHttpClient.instance) },
         lazy { DeviceRegistry.parse(PLAY_DEVICE, NativeDeviceProperties.read(context)) }

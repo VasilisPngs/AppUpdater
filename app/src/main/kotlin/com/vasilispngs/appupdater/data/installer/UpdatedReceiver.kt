@@ -18,7 +18,7 @@ class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val pending = goAsync()
-        (context.applicationContext as AppUpdaterApplication).container.scope.launch(Dispatchers.IO) {
+        (context.applicationContext as AppUpdaterApplication).scope.launch(Dispatchers.IO) {
             try {
                 if (!context.consumeSelfUpdate()) return@launch
                 context.createUpdatesChannel()
