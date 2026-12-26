@@ -1,6 +1,8 @@
 package com.vasilispngs.appupdater.data.installer
 
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.Delivery
+import com.aurora.gplayapi.model.DownloadCookie
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.FailureException
 import org.junit.Assert.assertArrayEquals
@@ -102,6 +104,15 @@ class PlayDownloadTest {
 
         assertThrows(EOFException::class.java) { val _ = truncated.gunzipped() }
         assertTrue(closed)
+    }
+
+    @Test
+    fun `attaches Play download auth cookies only when delivery type allows them`() {
+        val cookies = listOf(DownloadCookie("MarketDA", "abc"), DownloadCookie("Token", "xyz"))
+
+        assertEquals("MarketDA=abc; Token=xyz", Delivery(downloadAuthCookies = cookies, type = 0L).downloadCookieHeader())
+        assertNull(Delivery(downloadAuthCookies = emptyList(), type = 0L).downloadCookieHeader())
+        assertNull(Delivery(downloadAuthCookies = cookies, type = 1L).downloadCookieHeader())
     }
 
     @Test
