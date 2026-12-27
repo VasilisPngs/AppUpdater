@@ -9,12 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.core.net.toUri
 import androidx.test.platform.app.InstrumentationRegistry
@@ -93,6 +96,7 @@ class AccessibilityTest {
         compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
         checkLightAndDark("settings_ignored")
         compose.onNodeWithContentDescription(string(R.string.back)).performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.theme)))
         compose.onNodeWithText(string(R.string.theme)).performClick()
         checkLightAndDark("settings_theme")
     }
