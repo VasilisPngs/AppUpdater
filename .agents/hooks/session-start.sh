@@ -21,7 +21,7 @@ compile_sdk=$(sed -n '/compileSdk {/,/^    }/p' app/build.gradle.kts)
 api=$(grep -oP 'release\(\K[0-9]+' <<<"$compile_sdk")
 minor=$(grep -oP 'minorApiLevel = \K[0-9]+' <<<"$compile_sdk" || true)
 platform=android-$api${minor:+.$minor}
-skills="adaptive android-cli android-intent-security android-permissions-security android-profiler anr-audit-and-fix edge-to-edge jetpack-compose-performance navigation-3 r8-analyzer testing-setup"
+skills="adaptive android-cli android-intent-security android-permissions-security android-profiler anr-audit-and-fix bitmap-memory-analyzer edge-to-edge jetpack-compose-performance navigation-3 r8-analyzer testing-setup"
 
 if [ "$(uname -m)" = "aarch64" ]; then
   jdk_arch=aarch64
@@ -49,9 +49,8 @@ if [ ! -x "$android_cli" ]; then
   curl -fsSL "https://dl.google.com/android/cli/latest/$cli_arch/android" -o "$android_cli.tmp"
   chmod +x "$android_cli.tmp"
   mv "$android_cli.tmp" "$android_cli"
-  "$android_cli" update --no-metrics 2>/dev/null
-  android_updated=true
 fi
+update_android_cli
 
 if [ ! -d "$android_home/platforms/$platform" ] || [ ! -d "$android_home/platform-tools" ]; then
   update_android_cli
