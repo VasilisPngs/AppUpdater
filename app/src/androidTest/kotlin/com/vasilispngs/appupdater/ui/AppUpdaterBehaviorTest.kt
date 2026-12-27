@@ -12,8 +12,10 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -72,18 +74,17 @@ class AppUpdaterBehaviorTest {
         compose.onNodeWithText(string(R.string.update_all)).performClick()
         assertEquals(1, playAllCount)
 
-        val firefoxPlay = compose.activity.getString(R.string.update_app_source, "Firefox", string(R.string.source_play))
-        list.performScrollToNode(hasContentDescription(firefoxPlay))
-        compose.onNodeWithContentDescription(firefoxPlay).performClick()
+        list.performScrollToNode(hasAnyDescendant(hasText("Firefox")))
+        compose.onNode(hasContentDescription("Firefox") and hasText(string(R.string.source_play))).performClick()
         assertEquals(firefox.first.packageName, played)
 
         val chromeApkMirror = compose.activity.getString(R.string.update_app_source, "Chrome", string(R.string.source_apkmirror))
-        list.performScrollToNode(hasContentDescription(chromeApkMirror))
+        list.performScrollToNode(hasAnyDescendant(hasText("Chrome")))
         compose.onNodeWithContentDescription(chromeApkMirror).performClick()
         assertEquals(chrome.second.apkMirrorUrl, openedUrl)
 
         val ignoreSignal = compose.activity.getString(R.string.ignore_app, "Signal")
-        list.performScrollToNode(hasContentDescription(ignoreSignal))
+        list.performScrollToNode(hasAnyDescendant(hasText("Signal")))
         compose.onNodeWithContentDescription(ignoreSignal).performClick()
         assertEquals(signal.first.packageName to "Signal", ignored)
     }
@@ -125,7 +126,7 @@ class AppUpdaterBehaviorTest {
 
         compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
         compose.onNodeWithContentDescription(
-            compose.activity.getString(R.string.unignore_app, "Chrome")
+            compose.activity.getString(R.string.unignore_app, chrome.first.packageName)
         ).performClick()
         assertEquals(chrome.first.packageName, unignored)
     }
