@@ -1,0 +1,228 @@
+package com.vasilispngs.appupdater.ui
+
+import androidx.activity.ComponentActivity
+import androidx.annotation.StringRes
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.pressKey
+import com.vasilispngs.appupdater.R
+import com.vasilispngs.appupdater.data.model.AppUpdateInfo
+import com.vasilispngs.appupdater.data.model.InstalledApp
+import com.vasilispngs.appupdater.data.model.PlayVersion
+import com.vasilispngs.appupdater.data.model.SelfUpdate
+import com.vasilispngs.appupdater.data.model.ThemeMode
+import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class AppUpdaterBehaviorTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun updatesListTriggersPlayApkMirrorUpdateAllAndIgnore() {
+        val chrome = entry("Chrome", play = false)
+        val firefox = entry("Firefox", play = true)
+        val signal = entry("Signal", play = true)
+        var played: String? = null
+        var openedUrl: String? = null
+        var playAllCount = 0
+        var ignored: Pair<String, String>? = null
+
+        compose.setContent {
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(chrome, firefox, signal),
+                    themeMode = ThemeMode.System,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = { openedUrl = it },
+                    onPlay = { played = it.packageName },
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = {},
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {},
+                    onPlayAll = { playAllCount++ },
+                    onIgnore = { pkg, name -> ignored = pkg to name }
+                )
+            }
+        }
+
+        val list = compose.onNode(hasScrollAction())
+        compose.onNodeWithText(string(R.string.update_all)).performClick()
+        assertEquals(1, playAllCount)
+
+        val firefoxPlay = compose.activity.getString(R.string.update_app_source, "Firefox", string(R.string.source_play))
+        list.performScrollToNode(hasContentDescription(firefoxPlay))
+        compose.onNodeWithContentDescription(firefoxPlay).performClick()
+        assertEquals(firefox.first.packageName, played)
+
+        val chromeApkMirror = compose.activity.getString(R.string.update_app_source, "Chrome", string(R.string.source_apkmirror))
+        list.performScrollToNode(hasContentDescription(chromeApkMirror))
+        compose.onNodeWithContentDescription(chromeApkMirror).performClick()
+        assertEquals(chrome.second.apkMirrorUrl, openedUrl)
+
+        val ignoreSignal = compose.activity.getString(R.string.ignore_app, "Signal")
+        list.performScrollToNode(hasContentDescription(ignoreSignal))
+        compose.onNodeWithContentDescription(ignoreSignal).performClick()
+        assertEquals(signal.first.packageName to "Signal", ignored)
+    }
+
+    @Test
+    fun settingsTogglesDisabledAppsChangesThemeAndUnignoresApp() {
+        val chrome = entry("Chrome", play = false)
+        var includeDisabled by mutableStateOf(false)
+        var theme by mutableStateOf(ThemeMode.System)
+        var unignored: String? = null
+
+        compose.setContent {
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(chrome, ignoredPackages = setOf(chrome.first.packageName), includeDisabledApps = includeDisabled),
+                    themeMode = theme,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = { includeDisabled = it },
+                    onThemeChange = { theme = it },
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {},
+                    onUnignore = { unignored = it }
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
+        compose.onNodeWithText(string(R.string.disabled_apps)).performClick()
+        assertTrue(includeDisabled)
+
+        compose.onNodeWithText(string(R.string.theme)).performClick()
+        compose.onNodeWithText(string(R.string.theme_dark)).performClick()
+        compose.onNodeWithText(string(R.string.ok)).performClick()
+        assertEquals(ThemeMode.Dark, theme)
+
+        compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
+        compose.onNodeWithContentDescription(
+            compose.activity.getString(R.string.unignore_app, "Chrome")
+        ).performClick()
+        assertEquals(chrome.first.packageName, unignored)
+    }
+
+    @Test
+    fun selfUpdateSnackbarActionTriggersUpdateApp() {
+        var triggered = 0
+
+        compose.setContent {
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(),
+                    themeMode = ThemeMode.System,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = {},
+                    selfUpdate = SelfUpdate.Available,
+                    onUpdateApp = { triggered++ }
+                )
+            }
+        }
+
+        compose.onNodeWithText(string(R.string.self_update_available)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.self_update_action)).performClick()
+        assertEquals(1, triggered)
+    }
+
+    @Test
+    fun dpadNavigationTraversesUpdatesAndSettings() {
+        val chrome = entry("Chrome", play = false)
+        var theme by mutableStateOf(ThemeMode.System)
+
+        compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(chrome),
+                    themeMode = theme,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = { theme = it },
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {}
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNode(isFocused()).assertIsDisplayed()
+        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
+        compose.waitForIdle()
+        compose.onNode(isFocused()).assertIsDisplayed()
+        compose.onNode(isFocused()).performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+        }
+        compose.waitForIdle()
+        compose.onNode(isFocused()).assertIsDisplayed()
+    }
+
+    private fun string(@StringRes id: Int): String = compose.activity.getString(id)
+
+    private fun loaded(
+        vararg entries: Pair<InstalledApp, AppUpdateInfo>,
+        ignoredPackages: Set<String> = emptySet(),
+        includeDisabledApps: Boolean = false
+    ) = AppUpdaterUiState(
+        scanning = false,
+        loaded = true,
+        includeDisabledApps = includeDisabledApps,
+        installedApps = entries.map { it.first },
+        updates = entries.map { it.second }.filterNot { it.packageName in ignoredPackages },
+        ignoredPackages = ignoredPackages
+    )
+
+    private fun entry(name: String, play: Boolean): Pair<InstalledApp, AppUpdateInfo> {
+        val packageName = "com.example.${name.lowercase()}"
+        return InstalledApp(packageName, "1.0", 100L, 26, emptySet(), emptySet(), emptySet(), true, false) to AppUpdateInfo(
+            packageName = packageName,
+            appName = name,
+            newVersionName = "2.0",
+            newVersionCode = 200L,
+            publishedAt = null,
+            apkMirrorUrl = "https://www.apkmirror.com/apk/$packageName/",
+            playAvailable = play,
+            playUpdate = if (play) PlayVersion("2.0", 200L) else null
+        )
+    }
+}
