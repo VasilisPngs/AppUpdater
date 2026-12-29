@@ -789,7 +789,7 @@ private fun TvUpdatesPane(
                         }
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = loading,
                         enter = fadeIn(fade),
                         exit = fadeOut(fade),
@@ -1267,7 +1267,7 @@ private fun TvPackagesPane(
                         }
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = loading,
                         enter = fadeIn(fade),
                         exit = fadeOut(fade),
