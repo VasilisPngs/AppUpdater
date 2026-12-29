@@ -80,6 +80,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.relocation.BringIntoViewModifierNode
 import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.res.painterResource
@@ -1775,9 +1776,13 @@ internal fun TvThemeDialog(
 ) {
     val focus = remember { FocusRequester() }
     val scrollState = rememberScrollState()
-    LaunchedEffect(Unit) { focus.requestFocusSafely() }
 
     Dialog(onDismissRequest = onDismiss, properties = dialogProperties()) {
+        val windowInfo = LocalWindowInfo.current
+        LaunchedEffect(Unit) { focus.requestFocusSafely() }
+        LaunchedEffect(windowInfo.isWindowFocused) {
+            if (windowInfo.isWindowFocused) focus.requestFocusSafely()
+        }
         Surface(
             modifier = Modifier.widthIn(min = TvDialogMinWidth, max = TvDialogMaxWidth),
             shape = MaterialTheme.shapes.extraLarge,

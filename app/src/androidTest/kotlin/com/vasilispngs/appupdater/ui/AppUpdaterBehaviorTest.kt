@@ -441,6 +441,7 @@ class AppUpdaterBehaviorTest {
         compose.waitForIdle()
         compose.onNodeWithText(string(R.string.theme)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
+        compose.onNode(hasText(string(R.string.theme_system)) and isFocused()).assertExists()
         compose.onNodeWithText(string(R.string.theme_dark)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithText(string(R.string.ok)).performSemanticsAction(SemanticsActions.OnClick)
