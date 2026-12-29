@@ -487,14 +487,14 @@ internal fun AppUpdaterScreen(
     val hasIgnoredContent = ignoredApps.isNotEmpty()
     val snackbarAction = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
 
-    LaunchedEffect(uiState.loaded) {
-        if (uiState.loaded && current == Screen.Updates && inputModeManager.inputMode == InputMode.Keyboard) {
-            val target = if (updates.isNotEmpty() || uiState.problems.isNotEmpty()) updatesFocus else updatesTopBarFocus
-            target.requestFocus()
+    val goBack: () -> Unit = {
+        if (backStack.size > 1) {
+            val _ = backStack.removeLastOrNull()
         }
     }
-
-    val goBack: () -> Unit = { backStack.removeLastOrNull() }
+    val pop: (Screen) -> Unit = { screen ->
+        if (backStack.lastOrNull() == screen) goBack()
+    }
     val openSettings: () -> Unit = {
         if (backStack.last() != Screen.Settings) backStack.add(Screen.Settings)
     }
@@ -573,7 +573,7 @@ internal fun AppUpdaterScreen(
                                 BarAction(
                                     icon = R.drawable.ic_arrow_back,
                                     label = stringResource(R.string.back),
-                                    onClick = goBack,
+                                    onClick = { pop(screen) },
                                     modifier = Modifier
                                         .then(if (screen == Screen.IgnoredApps) Modifier.focusRequester(ignoredBackFocus) else Modifier)
                                         .focusProperties {
@@ -711,7 +711,7 @@ internal fun AppUpdaterScreen(
                         onResume = onPackagesResume,
                         onRefresh = onLoadPackages,
                         onSelect = { uri ->
-                            goBack()
+                            pop(Screen.Packages)
                             onInstallPackage(uri)
                         }
                     )
@@ -772,7 +772,8 @@ private fun UpdatesView(
     val fade = motion.defaultEffectsSpec<Float>()
     val placement = motion.defaultSpatialSpec<IntOffset>()
     val reveal = rememberTopReveal(listState, barState)
-    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    val inputModeManager = LocalInputModeManager.current
+    val keyboard = inputModeManager.inputMode == InputMode.Keyboard
     val cards = remember(keyboard) { CardFocus() }
     val playAllFocus = remember { FocusRequester() }
     val playAllState = remember { object { var focused = false } }
@@ -791,6 +792,13 @@ private fun UpdatesView(
 
     val previous = cards.keys
     val lost = cards.focused?.takeIf { key -> updates.none { it.first.packageName == key } }
+
+    LaunchedEffect(loaded) {
+        if (loaded && inputModeManager.inputMode == InputMode.Keyboard) {
+            val target = if (updates.isNotEmpty() || notice != null) focus else exitFocus
+            target.requestFocus()
+        }
+    }
 
     LaunchedEffect(allActive) {
         if (keyboard && showPlayAll && playAllWasFocused) playAllFocus.requestFocus()

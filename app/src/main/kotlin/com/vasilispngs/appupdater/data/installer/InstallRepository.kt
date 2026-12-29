@@ -66,13 +66,15 @@ class InstallRepository(
         if (!pendingBundles.add(key)) return
 
         scope.launch {
-            bundleInstaller.install(uri, isSuggested) { state ->
-                state.installEvent()?.let(::report)
-                bundleStates.update { it + (key to state) }
+            try {
+                bundleInstaller.install(uri, isSuggested) { state ->
+                    state.installEvent()?.let(::report)
+                    bundleStates.update { it + (key to state) }
+                }
+            } finally {
+                pendingBundles.remove(key)
+                bundleStates.update { it - key }
             }
-
-            pendingBundles.remove(key)
-            bundleStates.update { it - key }
         }
     }
 

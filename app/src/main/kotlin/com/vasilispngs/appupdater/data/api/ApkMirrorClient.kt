@@ -3,6 +3,9 @@ package com.vasilispngs.appupdater.data.api
 import com.vasilispngs.appupdater.data.HttpStatusException
 import com.vasilispngs.appupdater.data.model.ApkMirrorApk
 import com.vasilispngs.appupdater.data.model.ApkMirrorApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -18,7 +21,7 @@ data class ApkMirrorQuery(
 
 class ApkMirrorClient(private val userAgent: String) {
 
-    fun appExists(queries: List<ApkMirrorQuery>): List<ApkMirrorApp> {
+    suspend fun appExists(queries: List<ApkMirrorQuery>): List<ApkMirrorApp> {
         val payload = buildRequestBody(queries)
 
         val request = Request.Builder()
@@ -28,9 +31,17 @@ class ApkMirrorClient(private val userAgent: String) {
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        val body = SharedHttpClient.instance.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw HttpStatusException(response.code)
-            response.body.string()
+        val call = SharedHttpClient.instance.newCall(request)
+        val onCancel = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        val body = try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw HttpStatusException(response.code)
+                response.body.string()
+            }
+        } finally {
+            onCancel?.dispose()
         }
 
         return parseApps(JSONObject(body).optJSONArray("data"))

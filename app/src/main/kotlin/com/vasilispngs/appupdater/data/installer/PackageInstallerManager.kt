@@ -98,10 +98,12 @@ class PackageInstallerManager(
             runInterruptible { sources.forEach { session.write(it) } }
             sessionLock.withLock { commit(session, sessionId) }
         } catch (exception: CancellationException) {
-            val _ = runCatching { session.abandon() }
+            val _ = runCatching { session.close() }
+            abandon(sessionId)
             throw exception
         } catch (exception: Exception) {
-            val _ = runCatching { session.abandon() }
+            val _ = runCatching { session.close() }
+            abandon(sessionId)
             return@withContext Result.failure(exception.withoutRoom(size, packageName))
         }
         val refused = status.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) ==

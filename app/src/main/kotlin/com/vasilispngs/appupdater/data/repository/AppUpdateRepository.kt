@@ -33,7 +33,6 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -122,7 +121,7 @@ class AppUpdateRepository(
         val (mirrorResults, playResult) = coroutineScope {
             val play = async { attempt { playCatalog.lookup(apps.map(InstalledApp::packageName)) } }
             val mirror = batches.map { batch ->
-                async { attempt { runInterruptible { client.appExists(batch.map { it.mirrorQuery() }) } } }
+                async { attempt { client.appExists(batch.map { it.mirrorQuery() }) } }
             }
             mirror.awaitAll() to play.await()
         }
@@ -164,7 +163,7 @@ class AppUpdateRepository(
 
     suspend fun offersFromApkMirror(installed: InstalledApp, versionCode: Long): Boolean = withContext(ioDispatcher) {
         if (installed.packageName == context.packageName || installed.versionCode >= versionCode) return@withContext false
-        val mirrorApps = attempt { runInterruptible { client.appExists(listOf(installed.mirrorQuery())) } }.getOrNull().orEmpty()
+        val mirrorApps = attempt { client.appExists(listOf(installed.mirrorQuery())) }.getOrNull().orEmpty()
         val requiresTelevisionBuild = isTelevision && installed.isTelevisionBuild
         val shadowed = mirrorApps.mapNotNull { mirrorApp ->
             if (selector.isFormFactorShadowed(mirrorApp, installed, requiresTelevisionBuild)) {
@@ -185,7 +184,7 @@ class AppUpdateRepository(
         if (queries.isEmpty()) return emptyList()
         return coroutineScope {
             queries.chunked(API_BATCH_SIZE).map { batch ->
-                async { attempt { runInterruptible { client.appExists(batch) } }.getOrNull().orEmpty() }
+                async { attempt { client.appExists(batch) }.getOrNull().orEmpty() }
             }.awaitAll().flatten()
         }
     }
