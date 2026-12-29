@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,6 +35,9 @@ class InstallRepository(
 ) {
     private val pendingBundles = ConcurrentHashMap.newKeySet<String>()
     private val bundleStates = MutableStateFlow<Map<String, InstallState>>(emptyMap())
+    private val playLock = Any()
+    private val activePlayRuns = HashMap<String, Long>()
+    private var nextPlayRun = 0L
     private val playStates = MutableStateFlow<Map<String, PlayInstall>>(emptyMap())
     private val finished = Channel<InstallEvent>(Channel.BUFFERED)
 
@@ -48,7 +50,12 @@ class InstallRepository(
         scope.launch(Dispatchers.IO) {
             val pending = PlayUpdateService.pendingPackages(context)
             if (pending.isNotEmpty()) {
-                playStates.update { current -> pending.associateWith { PlayInstall(null) } + current }
+                synchronized(playLock) {
+                    val missing = pending.filterNot { it in playStates.value }
+                    if (missing.isNotEmpty()) {
+                        playStates.value = playStates.value + missing.associateWith { PlayInstall(null) }
+                    }
+                }
             }
             bundleInstaller.cleanStale()
         }
@@ -72,59 +79,81 @@ class InstallRepository(
     fun updateFromPlay(update: AppUpdateInfo) {
         val target = update.playUpdate ?: return
         val packageName = update.packageName
-        var added = false
-        playStates.update { current ->
-            if (packageName in current) {
-                added = false
-                current
-            } else {
-                added = true
-                current + (packageName to PlayInstall(null))
-            }
+        val token = synchronized(playLock) {
+            if (packageName in playStates.value) return
+            val id = ++nextPlayRun
+            activePlayRuns[packageName] = id
+            playStates.value = playStates.value + (packageName to PlayInstall(null))
+            id
         }
-        if (!added) return
 
         val request = PlayUpdate(packageName, update.appName, target.name, target.code, target.code == update.newVersionCode)
         if (!PlayUpdateService.schedule(context, request)) {
-            playStates.update { it - packageName }
+            clearPlayState(packageName, token)
             report(InstallEvent.Failed(Failure.NotInstalled, ErrorCode.Named(SCHEDULE_FAILURE)))
         }
     }
 
     fun cancelPlayUpdate(packageName: String) {
-        playStates.update { it - packageName }
+        synchronized(playLock) {
+            activePlayRuns.remove(packageName)
+            playStates.value = playStates.value - packageName
+        }
         PlayUpdateService.cancel(context, packageName)
     }
 
     fun cancelAllPlayUpdates() {
-        val packages = playStates.getAndUpdate { emptyMap() }.keys
+        val packages = synchronized(playLock) {
+            val current = playStates.value.keys
+            activePlayRuns.clear()
+            playStates.value = emptyMap()
+            current
+        }
         packages.forEach { PlayUpdateService.cancel(context, it) }
     }
 
-    internal fun markPlayPending(packageName: String) {
-        playStates.update { it + (packageName to PlayInstall(null)) }
+    internal fun startPlayRun(packageName: String): Long = synchronized(playLock) {
+        val token = ++nextPlayRun
+        activePlayRuns[packageName] = token
+        playStates.value = playStates.value + (packageName to PlayInstall(null))
+        token
     }
 
-    internal fun clearPlayState(packageName: String) {
-        playStates.update { it - packageName }
+    internal fun markPlayPending(packageName: String, runToken: Long) {
+        synchronized(playLock) {
+            if (activePlayRuns[packageName] == runToken) {
+                playStates.value = playStates.value + (packageName to PlayInstall(null))
+            }
+        }
+    }
+
+    internal fun clearPlayState(packageName: String, runToken: Long) {
+        synchronized(playLock) {
+            if (activePlayRuns[packageName] == runToken) {
+                activePlayRuns.remove(packageName)
+                playStates.value = playStates.value - packageName
+            }
+        }
     }
 
     suspend fun runPlayUpdate(
         update: PlayUpdate,
+        runToken: Long = startPlayRun(update.packageName),
         isRetrying: () -> Boolean,
         onSize: (Long) -> Unit,
         onProgress: (Float?) -> Unit
     ): InstallEvent? {
         val packageName = update.packageName
-        playStates.update { it + (packageName to PlayInstall(null)) }
         val event = try {
             val approval = packageInstaller.preapprove(packageName)
             if (approval == Preapproval.Declined) {
                 null
             } else {
                 playInstaller.install(packageName, update.versionCode, (approval as? Preapproval.Approved)?.sessionId, onSize) { progress ->
-                    playStates.update { current ->
-                        if (packageName in current) current + (packageName to PlayInstall(progress)) else current
+                    synchronized(playLock) {
+                        if (activePlayRuns[packageName] == runToken) {
+                            playStates.value = playStates.value + (packageName to PlayInstall(progress))
+                        }
                     }
                     onProgress(progress)
                 }.fold(
@@ -135,14 +164,19 @@ class InstallRepository(
                 )
             }
         } catch (exception: CancellationException) {
-            if (isRetrying()) {
-                playStates.update { it + (packageName to PlayInstall(null)) }
-            } else {
-                playStates.update { it - packageName }
+            synchronized(playLock) {
+                if (activePlayRuns[packageName] == runToken) {
+                    if (isRetrying()) {
+                        playStates.value = playStates.value + (packageName to PlayInstall(null))
+                    } else {
+                        activePlayRuns.remove(packageName)
+                        playStates.value = playStates.value - packageName
+                    }
+                }
             }
             throw exception
         }
-        playStates.update { it - packageName }
+        clearPlayState(packageName, runToken)
         event?.let(::report)
         return event
     }
@@ -152,6 +186,8 @@ class InstallRepository(
     }
 
     fun confirmationShown(intent: Intent) = packageInstaller.confirmationShown(intent)
+
+    fun confirmationFailed(intent: Intent) = packageInstaller.confirmationFailed(intent)
 
     private companion object {
         const val SCHEDULE_FAILURE = "JobScheduler.RESULT_FAILURE"

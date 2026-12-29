@@ -38,12 +38,26 @@ class PackageInstallerManager(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val sessionLock = Mutex()
+    private val confirmationLock = Any()
     private val pendingConfirmation = MutableStateFlow<Intent?>(null)
+    private var confirmationFail: Pair<Intent, () -> Unit>? = null
 
     val confirmation: StateFlow<Intent?> = pendingConfirmation.asStateFlow()
 
     fun confirmationShown(intent: Intent) {
         pendingConfirmation.compareAndSet(intent, null)
+    }
+
+    fun confirmationFailed(intent: Intent) {
+        pendingConfirmation.compareAndSet(intent, null)
+        val abort = synchronized(confirmationLock) {
+            if (confirmationFail?.first === intent) {
+                confirmationFail?.second.also { confirmationFail = null }
+            } else {
+                null
+            }
+        }
+        abort?.invoke()
     }
 
     suspend fun preapprove(packageName: String): Preapproval = sessionLock.withLock {
@@ -121,9 +135,17 @@ class PackageInstallerManager(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context, intent: Intent) {
                 when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-                    PackageInstaller.STATUS_PENDING_USER_ACTION ->
-                        intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                            ?.let { pendingConfirmation.value = it }
+                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                        val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                        if (confirm == null) {
+                            result.complete(Preapproval.Skipped)
+                        } else {
+                            synchronized(confirmationLock) {
+                                confirmationFail = confirm to { result.complete(Preapproval.Skipped) }
+                            }
+                            pendingConfirmation.value = confirm
+                        }
+                    }
                     else -> result.complete(preapproval(intent, sessionId))
                 }
             }
@@ -140,6 +162,7 @@ class PackageInstallerManager(
             abandon(sessionId)
             Preapproval.Skipped
         } finally {
+            synchronized(confirmationLock) { confirmationFail = null }
             pendingConfirmation.value = null
             val _ = runCatching { context.unregisterReceiver(receiver) }
         }
@@ -162,7 +185,19 @@ class PackageInstallerManager(
             override fun onReceive(receiverContext: Context, intent: Intent) {
                 if (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     prompted = true
-                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let { pendingConfirmation.value = it }
+                    val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                    if (confirm == null) {
+                        abandon(sessionId)
+                        result.complete(Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE))
+                    } else {
+                        synchronized(confirmationLock) {
+                            confirmationFail = confirm to {
+                                abandon(sessionId)
+                                result.complete(Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE))
+                            }
+                        }
+                        pendingConfirmation.value = confirm
+                    }
                 } else {
                     result.complete(intent)
                 }
@@ -175,6 +210,7 @@ class PackageInstallerManager(
             session.close()
             result.await() to prompted
         } finally {
+            synchronized(confirmationLock) { confirmationFail = null }
             pendingConfirmation.value = null
             val _ = runCatching { context.unregisterReceiver(receiver) }
         }

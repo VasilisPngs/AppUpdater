@@ -159,9 +159,26 @@ class BundleInstaller(
             module.isNotEmpty() && module in splitNames -> fileName.substringAfterLast(MODULE_CONFIG_INFIX)
             hyphenModule.isNotEmpty() && (hyphenModule in splitNames || "$hyphenModule-$MASTER_SPLIT" in splitNames) ->
                 fileName.substringAfterLast('-')
-            else -> return null
+            else -> hyphenatedQualifier(fileName, splitNames) ?: return null
         }
         return qualifier.lowercase(Locale.ROOT).replace('-', '_').takeIf { it != MASTER_SPLIT && it != NO_DENSITY }
+    }
+
+    private fun hyphenatedQualifier(fileName: String, splitNames: Set<String>): String? {
+        var dash = fileName.indexOf('-')
+        while (dash > 0) {
+            val prefix = fileName.substring(0, dash)
+            if (prefix in splitNames || "$prefix-$MASTER_SPLIT" in splitNames) {
+                val candidate = fileName.substring(dash + 1).lowercase(Locale.ROOT).replace('-', '_')
+                if (candidate in ABIS || candidate in DENSITIES ||
+                    (REGION_LANGUAGE_PATTERN.matches(candidate) && candidate.substringBefore('_') in ISO_LANGUAGES)
+                ) {
+                    return candidate
+                }
+            }
+            dash = fileName.indexOf('-', dash + 1)
+        }
+        return null
     }
 
     private fun pickAbi(abis: Map<String, List<ZipEntry>>): List<ZipEntry> {
@@ -328,6 +345,7 @@ class BundleInstaller(
             "xxxhdpi" to DisplayMetrics.DENSITY_XXXHIGH
         )
         val LANGUAGE_PATTERN = Regex("[a-z]{2,3}(_[a-z0-9]{2,8})*")
+        val REGION_LANGUAGE_PATTERN = Regex("[a-z]{2,3}_(?:r[a-z]{2}|[0-9]{3})")
         val ISO_LANGUAGES = ULocale.getISOLanguages().mapTo(HashSet(), String::lowercase) + setOf("in", "iw", "ji")
     }
 }

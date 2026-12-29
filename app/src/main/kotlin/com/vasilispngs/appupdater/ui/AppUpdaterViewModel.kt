@@ -319,6 +319,8 @@ class AppUpdaterViewModel(
 
     fun confirmationShown(intent: Intent) = installs.confirmationShown(intent)
 
+    fun confirmationFailed(intent: Intent) = installs.confirmationFailed(intent)
+
     private suspend fun refreshInstalledApps(): List<InstalledApp> = installedAppsLock.withLock {
         val apps = repository.getInstalledApps()
         rawUpdates = rawUpdates.pending(apps)

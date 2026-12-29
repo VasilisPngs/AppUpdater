@@ -353,7 +353,9 @@ fun AppUpdaterScreen(
     uiState.confirmation?.let { confirmation ->
         SideEffect(confirmation) {
             viewModel.confirmationShown(confirmation)
-            val _ = runCatching { context.startActivity(confirmation) }
+            if (runCatching { context.startActivity(confirmation) }.isFailure) {
+                viewModel.confirmationFailed(confirmation)
+            }
         }
     }
 

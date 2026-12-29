@@ -75,6 +75,41 @@ class SilentUpdateTest {
     }
 
     @Test
+    fun `fails without deadlocking when pending user action omits confirmation intent`() = runTest(dispatcher) {
+        Session.statuses += listOf(status(PackageInstaller.STATUS_PENDING_USER_ACTION))
+        Session.statuses += listOf(status(PackageInstaller.STATUS_SUCCESS).putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, PACKAGE))
+
+        assertTrue(install().isFailure)
+        assertEquals(PACKAGE, install().getOrThrow())
+    }
+
+    @Test
+    fun `releases session lock cleanly when launching confirmation fails`() = runTest(dispatcher) {
+        Session.statuses += listOf(
+            status(PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT, Intent(CONFIRM))
+        )
+        Session.statuses += listOf(status(PackageInstaller.STATUS_SUCCESS).putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, PACKAGE))
+
+        val apk = ApkSource("base.apk", 3) { "apk".byteInputStream() }
+        val first = async { installer.install(listOf(apk), packageName = PACKAGE) }
+        while (installer.confirmation.value == null) {
+            shadowOf(Looper.getMainLooper()).idle()
+            yield()
+        }
+        val confirm = checkNotNull(installer.confirmation.value)
+        installer.confirmationShown(confirm)
+        installer.confirmationFailed(confirm)
+        while (!first.isCompleted) {
+            shadowOf(Looper.getMainLooper()).idle()
+            yield()
+        }
+
+        assertTrue(first.await().isFailure)
+        assertEquals(null, installer.confirmation.value)
+        assertEquals(PACKAGE, install().getOrThrow())
+    }
+
+    @Test
     fun `confirms a self-update only when the installed APK matches the expected digest`() {
         val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
         context.applicationInfo.sourceDir = source.path

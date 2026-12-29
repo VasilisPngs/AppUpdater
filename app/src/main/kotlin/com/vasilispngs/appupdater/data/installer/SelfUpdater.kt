@@ -75,9 +75,11 @@ class SelfUpdater(
                     ReleaseCheck.Unchanged
                 }
                 if (result is ReleaseCheck.Found) {
-                    release = result.release
-                    if (state.value != SelfUpdate.Downloading) {
-                        state.value = if (result.release == null) SelfUpdate.Idle else SelfUpdate.Available
+                    synchronized(lock) {
+                        release = result.release
+                        if (state.value != SelfUpdate.Downloading && state.value != SelfUpdate.Installing) {
+                            state.value = if (result.release == null) SelfUpdate.Idle else SelfUpdate.Available
+                        }
                     }
                 }
             }

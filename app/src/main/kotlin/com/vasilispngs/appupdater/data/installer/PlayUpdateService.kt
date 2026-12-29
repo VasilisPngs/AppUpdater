@@ -19,55 +19,79 @@ import com.vasilispngs.appupdater.data.model.PlayUpdate
 import com.vasilispngs.appupdater.ui.latestOnPlay
 import com.vasilispngs.appupdater.ui.text
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class PlayUpdateService : JobService() {
+    private class ActiveJob(val job: Job, val token: Long, val active: AtomicBoolean)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val running = HashMap<Int, Job>()
+    private val running = HashMap<Int, ActiveJob>()
     private val retrying = ConcurrentHashMap.newKeySet<Int>()
 
     override fun onStartJob(params: JobParameters): Boolean {
         retrying.remove(params.jobId)
         val update = params.extras.toPlayUpdate()
+        val installs = (application as AppUpdaterApplication).container.installs
+        val runToken = installs.startPlayRun(update.packageName)
+        val active = AtomicBoolean(true)
         val notifications = getSystemService(NotificationManager::class.java)
         createUpdatesChannel()
         setNotification(params, params.jobId, progress(update, null), JOB_END_NOTIFICATION_POLICY_REMOVE)
-        val onProgress = rateLimited { setNotification(params, params.jobId, progress(update, it), JOB_END_NOTIFICATION_POLICY_REMOVE) }
-        running[params.jobId] = scope.launch {
+        val onProgress = rateLimited { progressValue ->
+            if (active.get()) {
+                val _ = runCatching {
+                    setNotification(params, params.jobId, progress(update, progressValue), JOB_END_NOTIFICATION_POLICY_REMOVE)
+                }
+            }
+        }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val currentJob = coroutineContext[Job]
             try {
-                val event = (application as AppUpdaterApplication).container.installs.runPlayUpdate(
-                    update,
+                val event = installs.runPlayUpdate(
+                    update = update,
+                    runToken = runToken,
                     isRetrying = { params.jobId in retrying },
-                    onSize = { updateEstimatedNetworkBytes(params, it.coerceAtLeast(0), 0) },
+                    onSize = { size ->
+                        if (active.get()) {
+                            val _ = runCatching { updateEstimatedNetworkBytes(params, size.coerceAtLeast(0), 0) }
+                        }
+                    },
                     onProgress = onProgress
                 )
+                active.set(false)
                 event?.let { notifications.notify(update.packageName, RESULT_ID, result(update, it)) }
                 jobFinished(params, false)
             } finally {
-                if (running[params.jobId] === currentJob) running.remove(params.jobId)
+                active.set(false)
+                if (running[params.jobId]?.job === currentJob) running.remove(params.jobId)
             }
         }
+        running[params.jobId] = ActiveJob(job, runToken, active)
+        val _ = job.start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
         val retry = params.stopReason in RETRYABLE_STOP_REASONS
         if (retry) retrying.add(params.jobId)
-        running.remove(params.jobId)?.cancel()
+        val stopped = running.remove(params.jobId)
+        stopped?.active?.set(false)
+        stopped?.job?.cancel()
         val update = params.extras.toPlayUpdate()
         val installs = (application as AppUpdaterApplication).container.installs
         if (retry) {
-            installs.markPlayPending(update.packageName)
+            stopped?.let { installs.markPlayPending(update.packageName, it.token) }
             return true
         }
-        installs.clearPlayState(update.packageName)
+        stopped?.let { installs.clearPlayState(update.packageName, it.token) }
         if (params.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP &&
             params.stopReason != JobParameters.STOP_REASON_USER
         ) {
@@ -79,6 +103,7 @@ class PlayUpdateService : JobService() {
     }
 
     override fun onDestroy() {
+        running.values.forEach { it.active.set(false) }
         scope.cancel()
         super.onDestroy()
     }

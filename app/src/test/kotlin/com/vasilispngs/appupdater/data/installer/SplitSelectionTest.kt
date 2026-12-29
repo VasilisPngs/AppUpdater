@@ -117,6 +117,21 @@ class SplitSelectionTest {
     }
 
     @Test
+    fun `filters hyphenated multi-segment ABI and region locale splits while keeping hyphenated modules`() {
+        assertEquals(
+            listOf("base-master.apk", "base-ar-core.apk", "base-arm64-v8a.apk", "base-en.apk"),
+            select(
+                "base-master.apk",
+                "base-ar-core.apk",
+                "base-arm64-v8a.apk",
+                "base-armeabi-v7a.apk",
+                "base-en.apk",
+                "base-zh-rCN.apk"
+            )
+        )
+    }
+
+    @Test
     fun `rejects a bundle whose ABI splits do not support this device`() {
         val error = assertThrows(FailureException::class.java) {
             select("base.apk", "split_config.armeabi_v7a.apk", "split_config.x86.apk")
