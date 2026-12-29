@@ -11,7 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
@@ -232,6 +234,41 @@ class AppUpdaterBehaviorTest {
         }
         compose.waitForIdle()
         compose.onNode(isFocused()).assertIsDisplayed()
+    }
+
+    @Test
+    fun initialScanCompletionOnKeyboardDoesNotPullToRefresh() {
+        val chrome = entry("Chrome", play = false)
+        var uiState by mutableStateOf(AppUpdaterUiState(scanning = true, loaded = false))
+
+        compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = uiState,
+                    themeMode = ThemeMode.System,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = {},
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {}
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        uiState = loaded(chrome)
+        compose.waitForIdle()
+
+        compose.onNode(isFocused()).assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
     }
 
     @Test

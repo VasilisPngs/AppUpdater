@@ -673,6 +673,7 @@ internal fun AppUpdaterScreen(
                         listState = updatesListState,
                         barState = updatesBarState,
                         nestedScroll = scrollBehavior?.nestedScrollConnection,
+                        canScroll = canScroll,
                         focus = updatesFocus,
                         exitFocus = updatesTopBarFocus,
                         contentPadding = contentPadding,
@@ -768,6 +769,7 @@ private fun UpdatesView(
     listState: LazyListState,
     barState: TopAppBarState,
     nestedScroll: NestedScrollConnection?,
+    canScroll: Boolean,
     focus: FocusRequester,
     exitFocus: FocusRequester,
     contentPadding: PaddingValues,
@@ -796,6 +798,7 @@ private fun UpdatesView(
     val reveal = rememberTopReveal(listState, barState)
     val inputModeManager = LocalInputModeManager.current
     val keyboard = inputModeManager.inputMode == InputMode.Keyboard
+    val pullEnabled = loaded && !isTelevision() && !keyboard
     val cards = remember(keyboard) { CardFocus() }
     val playAllFocus = remember { FocusRequester() }
     val playAllState = remember { object { var focused = false } }
@@ -814,6 +817,12 @@ private fun UpdatesView(
 
     val previous = cards.keys
     val lost = cards.focused?.takeIf { key -> updates.none { it.first.packageName == key } }
+
+    LaunchedEffect(pullEnabled) {
+        if (!pullEnabled && !refreshing && pullState.distanceFraction > 0f) {
+            pullState.animateToHidden()
+        }
+    }
 
     LaunchedEffect(loaded) {
         if (loaded && inputModeManager.inputMode == InputMode.Keyboard) {
@@ -851,7 +860,7 @@ private fun UpdatesView(
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
         state = pullState,
-        enabled = loaded,
+        enabled = pullEnabled,
         indicator = {
             PullToRefreshDefaults.LoadingIndicator(
                 state = pullState,
@@ -864,6 +873,7 @@ private fun UpdatesView(
     ) {
         LazyColumn(
             state = listState,
+            userScrollEnabled = canScroll || pullEnabled,
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (nestedScroll != null) Modifier.nestedScroll(nestedScroll) else Modifier)
