@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -101,8 +103,9 @@ class AccessibilityTest {
         compose.onNodeWithText(string(R.string.ignored_apps)).activate()
         checkLightAndDark("settings_ignored")
         compose.onNodeWithContentDescription(string(R.string.back)).activate()
-        if (compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.theme)))
+        val verticalScroll = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasScrollAction()
+        if (compose.onAllNodes(verticalScroll).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(verticalScroll).performScrollToNode(hasText(string(R.string.theme)))
         }
         compose.onNodeWithText(string(R.string.theme)).activate()
         checkLightAndDark("settings_theme")
@@ -148,13 +151,21 @@ class AccessibilityTest {
     private fun isTvDevice(): Boolean =
         compose.activity.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 
-    private fun SemanticsNodeInteraction.activate(): SemanticsNodeInteraction =
-        if (isTvDevice()) performSemanticsAction(SemanticsActions.OnClick) else performClick()
+    private fun SemanticsNodeInteraction.activate(): SemanticsNodeInteraction {
+        if (isTvDevice()) {
+            performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        } else {
+            performClick()
+        }
+        return this
+    }
 
     private fun openTab(@StringRes labelRes: Int) {
         val label = string(labelRes)
         if (isTvDevice()) {
             compose.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
         } else {
             compose.onNodeWithContentDescription(label).performClick()
         }

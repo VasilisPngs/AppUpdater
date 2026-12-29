@@ -227,6 +227,84 @@ internal fun TvAppUpdaterScreen(
 
                     Spacer(modifier = Modifier.size(TvSectionSpacing))
 
+                    val paneContent: @Composable (Screen) -> Unit = { screen ->
+                        when (screen) {
+                            Screen.Updates -> TvUpdatesPane(
+                                listState = updatesListState,
+                                focus = updatesFocus,
+                                focusContent = focusContent,
+                                onFocusConsumed = { focusContent = false },
+                                wide = wide,
+                                sidebarWidth = sidebarWidth,
+                                paneGap = paneGap,
+                                bottomPadding = bottomPadding,
+                                loaded = uiState.loaded,
+                                loading = uiState.scanning && !uiState.loaded,
+                                notice = notice,
+                                updates = updates,
+                                installs = uiState.installs,
+                                playInstalls = uiState.playInstalls,
+                                onRefresh = onRefresh,
+                                onApkMirror = onApkMirror,
+                                onPlay = onPlay,
+                                onPlayAll = onPlayAll,
+                                onCancelPlay = onCancelPlay,
+                                onCancelAllPlay = onCancelAllPlay,
+                                onIgnore = onIgnore
+                            )
+
+                            Screen.Packages -> TvPackagesPane(
+                                listState = packagesListState,
+                                focus = packagesFocus,
+                                focusContent = focusContent,
+                                onFocusConsumed = { focusContent = false },
+                                wide = wide,
+                                sidebarWidth = sidebarWidth,
+                                paneGap = paneGap,
+                                bottomPadding = bottomPadding,
+                                allFiles = allFiles,
+                                onAllFiles = onAllFiles,
+                                packages = packages,
+                                storageChanges = storageChanges,
+                                onResume = onPackagesResume,
+                                onRefresh = onLoadPackages,
+                                onSelect = onInstallPackage
+                            )
+
+                            Screen.Settings -> TvSettingsPane(
+                                listState = settingsListState,
+                                focus = settingsFocus,
+                                focusContent = focusContent,
+                                onFocusConsumed = { focusContent = false },
+                                bottomPadding = bottomPadding,
+                                themeMode = themeMode,
+                                includeDisabledApps = uiState.includeDisabledApps,
+                                ignoredAppsCount = ignoredApps.size,
+                                onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
+                                onIgnoredApps = {
+                                    onOpenIgnoredApps()
+                                    focusContent = true
+                                },
+                                onTheme = onTheme
+                            )
+
+                            Screen.IgnoredApps -> TvIgnoredAppsPane(
+                                listState = ignoredListState,
+                                focus = ignoredFocus,
+                                backFocus = ignoredBackFocus,
+                                focusContent = focusContent,
+                                onFocusConsumed = { focusContent = false },
+                                bottomPadding = bottomPadding,
+                                ignoredApps = ignoredApps,
+                                onBack = {
+                                    onBack()
+                                    focusContent = true
+                                },
+                                onUnignore = onUnignore
+                            )
+                        }
+                    }
+
                     NavDisplay(
                         backStack = backStack,
                         modifier = Modifier
@@ -239,85 +317,7 @@ internal fun TvAppUpdaterScreen(
                         transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
                         popTransitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
                         predictivePopTransitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }
-                    ) { screen ->
-                        NavEntry(screen) {
-                            when (screen) {
-                                Screen.Updates -> TvUpdatesPane(
-                                    listState = updatesListState,
-                                    focus = updatesFocus,
-                                    focusContent = focusContent,
-                                    onFocusConsumed = { focusContent = false },
-                                    wide = wide,
-                                    sidebarWidth = sidebarWidth,
-                                    paneGap = paneGap,
-                                    bottomPadding = bottomPadding,
-                                    loaded = uiState.loaded,
-                                    loading = uiState.scanning && !uiState.loaded,
-                                    notice = notice,
-                                    updates = updates,
-                                    installs = uiState.installs,
-                                    playInstalls = uiState.playInstalls,
-                                    onRefresh = onRefresh,
-                                    onApkMirror = onApkMirror,
-                                    onPlay = onPlay,
-                                    onPlayAll = onPlayAll,
-                                    onCancelPlay = onCancelPlay,
-                                    onCancelAllPlay = onCancelAllPlay,
-                                    onIgnore = onIgnore
-                                )
-
-                                Screen.Packages -> TvPackagesPane(
-                                    listState = packagesListState,
-                                    focus = packagesFocus,
-                                    focusContent = focusContent,
-                                    onFocusConsumed = { focusContent = false },
-                                    wide = wide,
-                                    sidebarWidth = sidebarWidth,
-                                    paneGap = paneGap,
-                                    bottomPadding = bottomPadding,
-                                    allFiles = allFiles,
-                                    onAllFiles = onAllFiles,
-                                    packages = packages,
-                                    storageChanges = storageChanges,
-                                    onResume = onPackagesResume,
-                                    onRefresh = onLoadPackages,
-                                    onSelect = onInstallPackage
-                                )
-
-                                Screen.Settings -> TvSettingsPane(
-                                    listState = settingsListState,
-                                    focus = settingsFocus,
-                                    focusContent = focusContent,
-                                    onFocusConsumed = { focusContent = false },
-                                    bottomPadding = bottomPadding,
-                                    themeMode = themeMode,
-                                    includeDisabledApps = uiState.includeDisabledApps,
-                                    ignoredAppsCount = ignoredApps.size,
-                                    onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
-                                    onIgnoredApps = {
-                                        onOpenIgnoredApps()
-                                        focusContent = true
-                                    },
-                                    onTheme = onTheme
-                                )
-
-                                Screen.IgnoredApps -> TvIgnoredAppsPane(
-                                    listState = ignoredListState,
-                                    focus = ignoredFocus,
-                                    backFocus = ignoredBackFocus,
-                                    focusContent = focusContent,
-                                    onFocusConsumed = { focusContent = false },
-                                    bottomPadding = bottomPadding,
-                                    ignoredApps = ignoredApps,
-                                    onBack = {
-                                        onBack()
-                                        focusContent = true
-                                    },
-                                    onUnignore = onUnignore
-                                )
-                            }
-                        }
-                    }
+                    ) { screen -> NavEntry(screen, content = paneContent) }
                 }
 
                 Box(

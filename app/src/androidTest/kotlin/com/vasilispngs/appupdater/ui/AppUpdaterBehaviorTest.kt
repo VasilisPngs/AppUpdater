@@ -165,27 +165,39 @@ class AppUpdaterBehaviorTest {
         scrollToIfScrollable(hasText(string(R.string.ignored_apps)))
         compose.onNodeWithText(string(R.string.ignored_apps)).activate()
         compose.waitForIdle()
-        compose.onNode(hasScrollAction()).assertDoesNotExist()
+        compose.onNode(hasVerticalScrollAction()).assertDoesNotExist()
     }
 
     private fun isTvDevice(): Boolean =
         compose.activity.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 
-    private fun SemanticsNodeInteraction.activate(): SemanticsNodeInteraction =
-        if (isTvDevice()) performSemanticsAction(SemanticsActions.OnClick) else performClick()
+    private fun hasVerticalScrollAction(): SemanticsMatcher =
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasScrollAction()
+
+    private fun SemanticsNodeInteraction.activate(): SemanticsNodeInteraction {
+        if (isTvDevice()) {
+            performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
+        } else {
+            performClick()
+        }
+        return this
+    }
 
     private fun openTab(@StringRes labelRes: Int) {
         val label = string(labelRes)
         if (isTvDevice()) {
             compose.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitForIdle()
         } else {
             compose.onNodeWithContentDescription(label).performClick()
         }
     }
 
     private fun scrollToIfScrollable(matcher: SemanticsMatcher) {
-        if (compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNode(hasScrollAction()).performScrollToNode(matcher)
+        val verticalScroll = hasVerticalScrollAction()
+        if (compose.onAllNodes(verticalScroll).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(verticalScroll).performScrollToNode(matcher)
         }
     }
 
@@ -359,8 +371,10 @@ class AppUpdaterBehaviorTest {
 
         compose.waitForIdle()
         compose.onNodeWithText(string(R.string.update_all)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
         assertEquals(1, playAllCount)
         compose.onNodeWithText(string(R.string.refresh)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
         assertEquals(1, refreshCount)
 
         compose.onNode(hasText(string(R.string.install_bundle)) and hasClickAction())
