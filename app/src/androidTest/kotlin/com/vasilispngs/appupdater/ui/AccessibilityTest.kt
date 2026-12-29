@@ -1,5 +1,6 @@
 package com.vasilispngs.appupdater.ui
 
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -9,6 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
@@ -18,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
@@ -91,15 +96,15 @@ class AccessibilityTest {
         val chrome = entry("Chrome")
         show(loaded(chrome, ignoredPackages = setOf(chrome.first.packageName)), SelfUpdate.Idle)
 
-        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
+        openTab(R.string.settings)
         checkLightAndDark("settings")
-        compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
+        compose.onNodeWithText(string(R.string.ignored_apps)).activate()
         checkLightAndDark("settings_ignored")
-        compose.onNodeWithContentDescription(string(R.string.back)).performClick()
+        compose.onNodeWithContentDescription(string(R.string.back)).activate()
         if (compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()) {
             compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.theme)))
         }
-        compose.onNodeWithText(string(R.string.theme)).performClick()
+        compose.onNodeWithText(string(R.string.theme)).activate()
         checkLightAndDark("settings_theme")
     }
 
@@ -120,7 +125,7 @@ class AccessibilityTest {
             )
         )
 
-        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        openTab(R.string.install_bundle)
         checkLightAndDark("packages")
     }
 
@@ -128,7 +133,7 @@ class AccessibilityTest {
     fun packagesAllFilesAccess() {
         show(loaded(), SelfUpdate.Idle, allFiles = false)
 
-        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        openTab(R.string.install_bundle)
         checkLightAndDark("packages_all_files_access")
     }
 
@@ -136,8 +141,23 @@ class AccessibilityTest {
     fun packagesLoading() {
         show(loaded(), SelfUpdate.Idle, packages = null)
 
-        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        openTab(R.string.install_bundle)
         checkLightAndDark("packages_loading")
+    }
+
+    private fun isTvDevice(): Boolean =
+        compose.activity.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+
+    private fun SemanticsNodeInteraction.activate(): SemanticsNodeInteraction =
+        if (isTvDevice()) performSemanticsAction(SemanticsActions.OnClick) else performClick()
+
+    private fun openTab(@StringRes labelRes: Int) {
+        val label = string(labelRes)
+        if (isTvDevice()) {
+            compose.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        } else {
+            compose.onNodeWithContentDescription(label).performClick()
+        }
     }
 
     private fun check(name: String, state: AppUpdaterUiState) {

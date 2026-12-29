@@ -1,5 +1,6 @@
 package com.vasilispngs.appupdater.ui
 
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.compose.material3.SnackbarHostState
@@ -11,11 +12,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -26,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import com.vasilispngs.appupdater.R
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
@@ -74,21 +79,21 @@ class AppUpdaterBehaviorTest {
             }
         }
 
-        compose.onNodeWithText(string(R.string.update_all)).performClick()
+        compose.onNodeWithText(string(R.string.update_all)).activate()
         assertEquals(1, playAllCount)
 
         scrollToIfScrollable(hasText("Firefox") or hasAnyDescendant(hasText("Firefox")))
-        compose.onNode(hasContentDescription("Firefox") and hasText(string(R.string.source_play))).performClick()
+        compose.onNode(hasContentDescription("Firefox") and hasText(string(R.string.source_play))).activate()
         assertEquals(firefox.first.packageName, played)
 
         val chromeApkMirror = compose.activity.getString(R.string.update_app_source, "Chrome", string(R.string.source_apkmirror))
         scrollToIfScrollable(hasText("Chrome") or hasAnyDescendant(hasText("Chrome")))
-        compose.onNodeWithContentDescription(chromeApkMirror).performClick()
+        compose.onNodeWithContentDescription(chromeApkMirror).activate()
         assertEquals(chrome.second.apkMirrorUrl, openedUrl)
 
         val ignoreSignal = compose.activity.getString(R.string.ignore_app, "Signal")
         scrollToIfScrollable(hasText("Signal") or hasAnyDescendant(hasText("Signal")))
-        compose.onNodeWithContentDescription(ignoreSignal).performClick()
+        compose.onNodeWithContentDescription(ignoreSignal).activate()
         assertEquals(signal.first.packageName to "Signal", ignored)
     }
 
@@ -118,21 +123,21 @@ class AppUpdaterBehaviorTest {
             }
         }
 
-        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
-        compose.onNodeWithText(string(R.string.disabled_apps)).performClick()
+        openTab(R.string.settings)
+        compose.onNodeWithText(string(R.string.disabled_apps)).activate()
         assertTrue(includeDisabled)
 
         scrollToIfScrollable(hasText(string(R.string.theme)))
-        compose.onNodeWithText(string(R.string.theme)).performClick()
-        compose.onNodeWithText(string(R.string.theme_dark)).performClick()
-        compose.onNodeWithText(string(R.string.ok)).performClick()
+        compose.onNodeWithText(string(R.string.theme)).activate()
+        compose.onNodeWithText(string(R.string.theme_dark)).activate()
+        compose.onNodeWithText(string(R.string.ok)).activate()
         assertEquals(ThemeMode.Dark, theme)
 
         scrollToIfScrollable(hasText(string(R.string.ignored_apps)))
-        compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
+        compose.onNodeWithText(string(R.string.ignored_apps)).activate()
         compose.onNodeWithContentDescription(
             compose.activity.getString(R.string.unignore_app, chrome.first.packageName)
-        ).performClick()
+        ).activate()
         assertEquals(chrome.first.packageName, unignored)
     }
 
@@ -156,11 +161,26 @@ class AppUpdaterBehaviorTest {
             }
         }
 
-        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
+        openTab(R.string.settings)
         scrollToIfScrollable(hasText(string(R.string.ignored_apps)))
-        compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
+        compose.onNodeWithText(string(R.string.ignored_apps)).activate()
         compose.waitForIdle()
         compose.onNode(hasScrollAction()).assertDoesNotExist()
+    }
+
+    private fun isTvDevice(): Boolean =
+        compose.activity.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+
+    private fun SemanticsNodeInteraction.activate(): SemanticsNodeInteraction =
+        if (isTvDevice()) performSemanticsAction(SemanticsActions.OnClick) else performClick()
+
+    private fun openTab(@StringRes labelRes: Int) {
+        val label = string(labelRes)
+        if (isTvDevice()) {
+            compose.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        } else {
+            compose.onNodeWithContentDescription(label).performClick()
+        }
     }
 
     private fun scrollToIfScrollable(matcher: SemanticsMatcher) {
@@ -192,7 +212,7 @@ class AppUpdaterBehaviorTest {
         }
 
         compose.onNodeWithText(string(R.string.self_update_available)).assertIsDisplayed()
-        compose.onNodeWithText(string(R.string.self_update_action)).performClick()
+        compose.onNodeWithText(string(R.string.self_update_action)).activate()
         assertEquals(1, triggered)
     }
 
@@ -225,7 +245,7 @@ class AppUpdaterBehaviorTest {
 
         compose.waitForIdle()
         compose.onNode(isFocused()).assertIsDisplayed()
-        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
+        openTab(R.string.settings)
         compose.waitForIdle()
         compose.onNode(isFocused()).assertIsDisplayed()
         compose.onNode(isFocused()).performKeyInput {
@@ -298,12 +318,60 @@ class AppUpdaterBehaviorTest {
         compose.onNodeWithText(string(R.string.check_failed)).assertIsDisplayed()
         compose.onNodeWithText(string(R.string.check_offline)).assertIsDisplayed()
 
-        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        openTab(R.string.install_bundle)
         compose.onNodeWithText(string(R.string.all_files_access_description)).assertIsDisplayed()
 
         onAllFiles = null
         compose.waitForIdle()
         compose.onNodeWithText("adb shell", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun tvTabNavigationAndTwoColumnUpdatesWork() {
+        val firefox = entry("Firefox", play = true)
+        val signal = entry("Signal", play = true)
+        var refreshCount = 0
+        var playAllCount = 0
+
+        compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(firefox, signal),
+                    themeMode = ThemeMode.System,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = { refreshCount++ },
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = {},
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {},
+                    onPlayAll = { playAllCount++ },
+                    television = true
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.update_all)).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, playAllCount)
+        compose.onNodeWithText(string(R.string.refresh)).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, refreshCount)
+
+        compose.onNode(hasText(string(R.string.install_bundle)) and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.no_packages)).assertIsDisplayed()
+
+        compose.onNode(hasText(string(R.string.settings)) and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.disabled_apps)).assertIsDisplayed()
     }
 
     private fun string(@StringRes id: Int): String = compose.activity.getString(id)

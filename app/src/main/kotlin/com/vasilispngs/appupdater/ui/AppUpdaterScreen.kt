@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -46,7 +45,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -201,15 +199,15 @@ private val CompactMargin = 16.dp
 private val WideMargin = 24.dp
 private val MaxListWidth = WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND.dp
 private val SnackbarMargin = 12.dp
-private val SmallSpacing = 8.dp
+internal val SmallSpacing = 8.dp
 private val HeaderSpacing = 20.dp
-private val VersionSpacing = 4.dp
+internal val VersionSpacing = 4.dp
 private val EmptyPadding = 48.dp
-private val EmptyIconSize = 48.dp
-private val AppIconSize = 40.dp
-private val TvOverscanHorizontal = 48.dp
-private val TvOverscanVertical = 27.dp
-private const val TABULAR_FIGURES = "tnum"
+internal val EmptyIconSize = 48.dp
+internal val AppIconSize = 40.dp
+internal val TvOverscanHorizontal = 48.dp
+internal val TvOverscanVertical = 27.dp
+internal const val TABULAR_FIGURES = "tnum"
 private const val PLAY_STORE_PACKAGE = "com.android.vending"
 private const val PLAY_LISTING_URL = "https://play.google.com/store/apps/details?id="
 private val DialogBlurRadius = 15.dp
@@ -224,7 +222,7 @@ private const val PACKAGE_TYPE = "package"
 private const val IGNORED_TYPE = "ignored"
 
 @Serializable
-private sealed interface Screen : NavKey {
+internal sealed interface Screen : NavKey {
     @Serializable
     data object Updates : Screen
 
@@ -239,7 +237,7 @@ private sealed interface Screen : NavKey {
 }
 
 @get:StringRes
-private val ThemeMode.labelRes: Int
+internal val ThemeMode.labelRes: Int
     get() = when (this) {
         ThemeMode.System -> R.string.theme_system
         ThemeMode.Light -> R.string.theme_light
@@ -417,6 +415,7 @@ internal fun AppUpdaterScreen(
     onThemeChange: (ThemeMode) -> Unit,
     selfUpdate: SelfUpdate,
     onUpdateApp: () -> Unit,
+    modifier: Modifier = Modifier,
     onPlayAll: () -> Unit = {},
     onCancelPlay: (String) -> Unit = {},
     onCancelAllPlay: () -> Unit = {},
@@ -430,7 +429,7 @@ internal fun AppUpdaterScreen(
     onLoadPackages: () -> Unit = {},
     storageChanges: Flow<Unit> = emptyFlow(),
     onInstallPackage: (Uri) -> Unit = {},
-    modifier: Modifier = Modifier
+    television: Boolean = isTelevision()
 ) {
     val backStack = rememberSerializable(serializer = serializer()) { NavBackStack<Screen>(Screen.Updates) }
     val current = backStack.last()
@@ -510,250 +509,293 @@ internal fun AppUpdaterScreen(
     val openIgnoredApps: () -> Unit = {
         if (backStack.last() != Screen.IgnoredApps) backStack.add(Screen.IgnoredApps)
     }
+    val selectTvTab: (Screen) -> Unit = { screen ->
+        if (backStack.last() != screen) {
+            backStack.subList(1, backStack.size).clear()
+            if (screen != Screen.Updates) backStack.add(screen)
+        }
+    }
     val pickBundle: () -> Unit = {
         if (onPickBundle != null) onPickBundle(openPackages) else openPackages()
     }
-    val windowInfo = currentWindowAdaptiveInfoV2()
-    val margin = if (windowInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)) {
-        WideMargin
-    } else {
-        CompactMargin
-    }
-    val window = LocalWindow.current
-    val navigationBarScrim = WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0
-    SideEffect(window, navigationBarScrim) { window?.isNavigationBarContrastEnforced = navigationBarScrim }
 
-    val television = isTelevision()
-    val overscan = if (television) {
-        WindowInsets(TvOverscanHorizontal, TvOverscanVertical, TvOverscanHorizontal, TvOverscanVertical)
+    if (television) {
+        TvAppUpdaterScreen(
+            backStack = backStack,
+            updatesListState = updatesListState,
+            packagesListState = packagesListState,
+            settingsListState = settingsListState,
+            ignoredListState = ignoredListState,
+            updatesFocus = updatesFocus,
+            packagesFocus = packagesFocus,
+            settingsFocus = settingsFocus,
+            ignoredFocus = ignoredFocus,
+            ignoredBackFocus = ignoredBackFocus,
+            uiState = uiState,
+            updates = updates,
+            ignoredApps = ignoredApps,
+            packages = packages,
+            allFiles = allFiles,
+            onAllFiles = onAllFiles,
+            storageChanges = storageChanges,
+            themeMode = themeMode,
+            snackbarHostState = snackbarHostState,
+            onSelectTab = selectTvTab,
+            onOpenIgnoredApps = openIgnoredApps,
+            onBack = goBack,
+            onRefresh = onRefresh,
+            onApkMirror = onApkMirror,
+            onPlay = onPlay,
+            onPlayAll = onPlayAll,
+            onCancelPlay = onCancelPlay,
+            onCancelAllPlay = onCancelAllPlay,
+            onIgnore = onIgnore,
+            onUnignore = onUnignore,
+            onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
+            onTheme = { themeDialog = true },
+            onPackagesResume = onPackagesResume,
+            onLoadPackages = onLoadPackages,
+            onInstallPackage = { uri ->
+                selectTvTab(Screen.Updates)
+                onInstallPackage(uri)
+            },
+            modifier = modifier
+        )
     } else {
-        WindowInsets(0)
-    }
+        val windowInfo = currentWindowAdaptiveInfoV2()
+        val margin = if (windowInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)) {
+            WideMargin
+        } else {
+            CompactMargin
+        }
+        val window = LocalWindow.current
+        val navigationBarScrim = WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0
+        SideEffect(window, navigationBarScrim) { window?.isNavigationBarContrastEnforced = navigationBarScrim }
 
-    val content: @Composable (Screen) -> Unit = { screen ->
-        val listState = when (screen) {
-            Screen.Updates -> updatesListState
-            Screen.Settings -> settingsListState
-            Screen.Packages -> packagesListState
-            Screen.IgnoredApps -> ignoredListState
-        }
-        val barState = when (screen) {
-            Screen.Updates -> updatesBarState
-            Screen.Settings -> settingsBarState
-            Screen.Packages -> packagesBarState
-            Screen.IgnoredApps -> ignoredBarState
-        }
-        val (scrollBehavior, canScroll) = rememberCollapsibleScrollBehavior(listState, barState)
-        val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-        var snackbarHeight by remember { mutableIntStateOf(0) }
-        BoxWithConstraints {
-            val layoutDirection = LocalLayoutDirection.current
-            val insets = contentInsets.asPaddingValues()
-            val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
-            val sideMargin = ((safeWidth - MaxListWidth) / 2).coerceAtLeast(margin)
-            val barSidePadding = (sideMargin - CompactMargin).coerceAtLeast(0.dp)
-            val updatesDown = when {
-                hasUpdatesContent -> updatesFocus
-                snackbarAction -> snackbarFocus
-                else -> FocusRequester.Default
+        val content: @Composable (Screen) -> Unit = { screen ->
+            val listState = when (screen) {
+                Screen.Updates -> updatesListState
+                Screen.Settings -> settingsListState
+                Screen.Packages -> packagesListState
+                Screen.IgnoredApps -> ignoredListState
             }
-            val packagesDown = when {
-                hasPackagesContent -> packagesFocus
-                snackbarAction -> snackbarFocus
-                else -> FocusRequester.Default
+            val barState = when (screen) {
+                Screen.Updates -> updatesBarState
+                Screen.Settings -> settingsBarState
+                Screen.Packages -> packagesBarState
+                Screen.IgnoredApps -> ignoredBarState
             }
-            val ignoredDown = when {
-                hasIgnoredContent -> ignoredFocus
-                snackbarAction -> snackbarFocus
-                else -> FocusRequester.Default
-            }
-            Scaffold(
-                topBar = {
-                    MediumFlexibleTopAppBar(
-                        title = {
-                            val titleRes = when (screen) {
-                                Screen.Updates -> R.string.app_name
-                                Screen.Settings -> R.string.settings
-                                Screen.Packages -> R.string.install_bundle
-                                Screen.IgnoredApps -> R.string.ignored_apps
-                            }
-                            Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        navigationIcon = {
-                            if (screen != Screen.Updates) {
-                                BarAction(
-                                    icon = R.drawable.ic_arrow_back,
-                                    label = stringResource(R.string.back),
-                                    onClick = { pop(screen) },
-                                    modifier = Modifier
-                                        .then(if (screen == Screen.IgnoredApps) Modifier.focusRequester(ignoredBackFocus) else Modifier)
-                                        .focusProperties {
-                                            down = when (screen) {
-                                                Screen.Settings -> settingsFocus
-                                                Screen.Packages -> packagesDown
-                                                Screen.IgnoredApps -> ignoredDown
-                                                Screen.Updates -> FocusRequester.Default
+            val (scrollBehavior, canScroll) = rememberCollapsibleScrollBehavior(listState, barState)
+            val contentInsets = ScaffoldDefaults.contentWindowInsets
+            var snackbarHeight by remember { mutableIntStateOf(0) }
+            BoxWithConstraints {
+                val layoutDirection = LocalLayoutDirection.current
+                val insets = contentInsets.asPaddingValues()
+                val safeWidth = maxWidth - insets.calculateStartPadding(layoutDirection) - insets.calculateEndPadding(layoutDirection)
+                val sideMargin = ((safeWidth - MaxListWidth) / 2).coerceAtLeast(margin)
+                val barSidePadding = (sideMargin - CompactMargin).coerceAtLeast(0.dp)
+                val updatesDown = when {
+                    hasUpdatesContent -> updatesFocus
+                    snackbarAction -> snackbarFocus
+                    else -> FocusRequester.Default
+                }
+                val packagesDown = when {
+                    hasPackagesContent -> packagesFocus
+                    snackbarAction -> snackbarFocus
+                    else -> FocusRequester.Default
+                }
+                val ignoredDown = when {
+                    hasIgnoredContent -> ignoredFocus
+                    snackbarAction -> snackbarFocus
+                    else -> FocusRequester.Default
+                }
+                Scaffold(
+                    topBar = {
+                        MediumFlexibleTopAppBar(
+                            title = {
+                                val titleRes = when (screen) {
+                                    Screen.Updates -> R.string.app_name
+                                    Screen.Settings -> R.string.settings
+                                    Screen.Packages -> R.string.install_bundle
+                                    Screen.IgnoredApps -> R.string.ignored_apps
+                                }
+                                Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            navigationIcon = {
+                                if (screen != Screen.Updates) {
+                                    BarAction(
+                                        icon = R.drawable.ic_arrow_back,
+                                        label = stringResource(R.string.back),
+                                        onClick = { pop(screen) },
+                                        modifier = Modifier
+                                            .then(if (screen == Screen.IgnoredApps) Modifier.focusRequester(ignoredBackFocus) else Modifier)
+                                            .focusProperties {
+                                                down = when (screen) {
+                                                    Screen.Settings -> settingsFocus
+                                                    Screen.Packages -> packagesDown
+                                                    Screen.IgnoredApps -> ignoredDown
+                                                    Screen.Updates -> FocusRequester.Default
+                                                }
                                             }
+                                    )
+                                }
+                            },
+                            actions = {
+                                when (screen) {
+                                    Screen.Updates -> {
+                                        val toUpdates = Modifier.focusProperties { down = updatesDown }
+                                        if (inputModeManager.inputMode == InputMode.Keyboard) {
+                                            BarAction(
+                                                icon = R.drawable.ic_refresh,
+                                                label = stringResource(R.string.refresh),
+                                                onClick = onRefresh,
+                                                modifier = toUpdates
+                                            )
                                         }
-                                )
-                            }
-                        },
-                        actions = {
-                            when (screen) {
-                                Screen.Updates -> {
-                                    val toUpdates = Modifier.focusProperties { down = updatesDown }
-                                    if (television || inputModeManager.inputMode == InputMode.Keyboard) {
+                                        BarAction(
+                                            icon = R.drawable.ic_apk_install,
+                                            label = stringResource(R.string.install_bundle),
+                                            onClick = pickBundle,
+                                            modifier = toUpdates
+                                        )
+                                        BarAction(
+                                            icon = R.drawable.ic_settings,
+                                            label = stringResource(R.string.settings),
+                                            onClick = openSettings,
+                                            modifier = toUpdates.focusRequester(updatesTopBarFocus)
+                                        )
+                                    }
+                                    Screen.Packages -> if (allFiles) {
                                         BarAction(
                                             icon = R.drawable.ic_refresh,
                                             label = stringResource(R.string.refresh),
-                                            onClick = onRefresh,
-                                            modifier = toUpdates
+                                            onClick = onLoadPackages,
+                                            modifier = Modifier.focusProperties { down = packagesDown }
                                         )
                                     }
-                                    BarAction(
-                                        icon = R.drawable.ic_apk_install,
-                                        label = stringResource(R.string.install_bundle),
-                                        onClick = pickBundle,
-                                        modifier = toUpdates
-                                    )
-                                    BarAction(
-                                        icon = R.drawable.ic_settings,
-                                        label = stringResource(R.string.settings),
-                                        onClick = openSettings,
-                                        modifier = toUpdates.focusRequester(updatesTopBarFocus)
-                                    )
+                                    Screen.Settings, Screen.IgnoredApps -> Unit
                                 }
-                                Screen.Packages -> if (allFiles) {
-                                    BarAction(
-                                        icon = R.drawable.ic_refresh,
-                                        label = stringResource(R.string.refresh),
-                                        onClick = onLoadPackages,
-                                        modifier = Modifier.focusProperties { down = packagesDown }
-                                    )
-                                }
-                                Screen.Settings, Screen.IgnoredApps -> Unit
+                            },
+                            windowInsets = TopAppBarDefaults.windowInsets
+                                .add(WindowInsets(left = barSidePadding, right = barSidePadding)),
+                            scrollBehavior = scrollBehavior
+                        )
+                    },
+                    snackbarHost = {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = (sideMargin - SnackbarMargin).coerceAtLeast(0.dp))
+                                .onSizeChanged { snackbarHeight = it.height }
+                        ) {
+                            if (screen == current) {
+                                SnackbarHost(
+                                    hostState = snackbarHostState,
+                                    modifier = Modifier.focusRequester(snackbarFocus)
+                                )
                             }
-                        },
-                        windowInsets = TopAppBarDefaults.windowInsets
-                            .add(overscan.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .add(WindowInsets(left = barSidePadding, right = barSidePadding)),
-                        scrollBehavior = scrollBehavior
-                    )
-                },
-                snackbarHost = {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = (sideMargin - SnackbarMargin).coerceAtLeast(0.dp))
-                            .onSizeChanged { snackbarHeight = it.height }
-                    ) {
-                        if (screen == current) {
-                            SnackbarHost(
-                                hostState = snackbarHostState,
-                                modifier = Modifier.focusRequester(snackbarFocus)
-                            )
                         }
+                    },
+                    contentWindowInsets = contentInsets
+                ) { padding ->
+                    val density = LocalDensity.current
+                    val contentPadding = PaddingValues(
+                        start = padding.calculateStartPadding(layoutDirection) + sideMargin,
+                        top = padding.calculateTopPadding(),
+                        end = padding.calculateEndPadding(layoutDirection) + sideMargin,
+                        bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
+                    )
+                    val emptyMinHeight = with(density) {
+                        val topPx = contentPadding.calculateTopPadding().roundToPx()
+                        val bottomPx = contentPadding.calculateBottomPadding().roundToPx()
+                        (constraints.maxHeight - topPx - bottomPx + barState.heightOffset.roundToInt()).coerceAtLeast(0).toDp()
                     }
-                },
-                contentWindowInsets = contentInsets
-            ) { padding ->
-                val density = LocalDensity.current
-                val contentPadding = PaddingValues(
-                    start = padding.calculateStartPadding(layoutDirection) + sideMargin,
-                    top = padding.calculateTopPadding(),
-                    end = padding.calculateEndPadding(layoutDirection) + sideMargin,
-                    bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
-                )
-                val emptyMinHeight = with(density) {
-                    val topPx = contentPadding.calculateTopPadding().roundToPx()
-                    val bottomPx = contentPadding.calculateBottomPadding().roundToPx()
-                    (constraints.maxHeight - topPx - bottomPx + barState.heightOffset.roundToInt()).coerceAtLeast(0).toDp()
-                }
-                when (screen) {
-                    Screen.Updates -> UpdatesView(
-                        listState = updatesListState,
-                        barState = updatesBarState,
-                        nestedScroll = scrollBehavior?.nestedScrollConnection,
-                        canScroll = canScroll,
-                        focus = updatesFocus,
-                        exitFocus = updatesTopBarFocus,
-                        contentPadding = contentPadding,
-                        emptyMinHeight = emptyMinHeight,
-                        loaded = uiState.loaded,
-                        loading = uiState.scanning && !uiState.loaded,
-                        refreshing = uiState.scanning && uiState.loaded,
-                        notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) },
-                        updates = updates,
-                        installs = uiState.installs,
-                        playInstalls = uiState.playInstalls,
-                        onApkMirror = onApkMirror,
-                        onPlay = onPlay,
-                        onPlayAll = onPlayAll,
-                        onCancelPlay = onCancelPlay,
-                        onCancelAllPlay = onCancelAllPlay,
-                        onIgnore = onIgnore,
-                        onRefresh = onRefresh
-                    )
-                    Screen.Settings -> SettingsView(
-                        listState = settingsListState,
-                        barState = settingsBarState,
-                        nestedScroll = scrollBehavior?.nestedScrollConnection,
-                        canScroll = canScroll,
-                        focus = settingsFocus,
-                        contentPadding = contentPadding,
-                        themeMode = themeMode,
-                        includeDisabledApps = uiState.includeDisabledApps,
-                        ignoredAppsCount = ignoredApps.size,
-                        onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
-                        onIgnoredApps = openIgnoredApps,
-                        onTheme = { themeDialog = true }
-                    )
-                    Screen.IgnoredApps -> IgnoredAppsView(
-                        listState = ignoredListState,
-                        barState = ignoredBarState,
-                        nestedScroll = scrollBehavior?.nestedScrollConnection,
-                        canScroll = canScroll,
-                        focus = ignoredFocus,
-                        exitFocus = ignoredBackFocus,
-                        contentPadding = contentPadding,
-                        emptyMinHeight = emptyMinHeight,
-                        ignoredApps = ignoredApps,
-                        onUnignore = onUnignore
-                    )
-                    Screen.Packages -> PackagesView(
-                        listState = packagesListState,
-                        barState = packagesBarState,
-                        nestedScroll = scrollBehavior?.nestedScrollConnection,
-                        canScroll = canScroll,
-                        focus = packagesFocus,
-                        contentPadding = contentPadding,
-                        emptyMinHeight = emptyMinHeight,
-                        allFiles = allFiles,
-                        onAllFiles = onAllFiles,
-                        packages = packages,
-                        storageChanges = storageChanges,
-                        onResume = onPackagesResume,
-                        onRefresh = onLoadPackages,
-                        onSelect = { uri ->
-                            pop(Screen.Packages)
-                            onInstallPackage(uri)
-                        }
-                    )
+                    when (screen) {
+                        Screen.Updates -> UpdatesView(
+                            listState = updatesListState,
+                            barState = updatesBarState,
+                            nestedScroll = scrollBehavior?.nestedScrollConnection,
+                            canScroll = canScroll,
+                            focus = updatesFocus,
+                            exitFocus = updatesTopBarFocus,
+                            contentPadding = contentPadding,
+                            emptyMinHeight = emptyMinHeight,
+                            loaded = uiState.loaded,
+                            loading = uiState.scanning && !uiState.loaded,
+                            refreshing = uiState.scanning && uiState.loaded,
+                            notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) },
+                            updates = updates,
+                            installs = uiState.installs,
+                            playInstalls = uiState.playInstalls,
+                            onApkMirror = onApkMirror,
+                            onPlay = onPlay,
+                            onPlayAll = onPlayAll,
+                            onCancelPlay = onCancelPlay,
+                            onCancelAllPlay = onCancelAllPlay,
+                            onIgnore = onIgnore,
+                            onRefresh = onRefresh
+                        )
+                        Screen.Settings -> SettingsView(
+                            listState = settingsListState,
+                            barState = settingsBarState,
+                            nestedScroll = scrollBehavior?.nestedScrollConnection,
+                            canScroll = canScroll,
+                            focus = settingsFocus,
+                            contentPadding = contentPadding,
+                            themeMode = themeMode,
+                            includeDisabledApps = uiState.includeDisabledApps,
+                            ignoredAppsCount = ignoredApps.size,
+                            onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
+                            onIgnoredApps = openIgnoredApps,
+                            onTheme = { themeDialog = true }
+                        )
+                        Screen.IgnoredApps -> IgnoredAppsView(
+                            listState = ignoredListState,
+                            barState = ignoredBarState,
+                            nestedScroll = scrollBehavior?.nestedScrollConnection,
+                            canScroll = canScroll,
+                            focus = ignoredFocus,
+                            exitFocus = ignoredBackFocus,
+                            contentPadding = contentPadding,
+                            emptyMinHeight = emptyMinHeight,
+                            ignoredApps = ignoredApps,
+                            onUnignore = onUnignore
+                        )
+                        Screen.Packages -> PackagesView(
+                            listState = packagesListState,
+                            barState = packagesBarState,
+                            nestedScroll = scrollBehavior?.nestedScrollConnection,
+                            canScroll = canScroll,
+                            focus = packagesFocus,
+                            contentPadding = contentPadding,
+                            emptyMinHeight = emptyMinHeight,
+                            allFiles = allFiles,
+                            onAllFiles = onAllFiles,
+                            packages = packages,
+                            storageChanges = storageChanges,
+                            onResume = onPackagesResume,
+                            onRefresh = onLoadPackages,
+                            onSelect = { uri ->
+                                pop(Screen.Packages)
+                                onInstallPackage(uri)
+                            }
+                        )
+                    }
                 }
             }
         }
+        val density = LocalDensity.current
+        val scrimColor = HorizontalSharedAxisNavigationTransitions.scrimColor
+        NavDisplay(
+            backStack = backStack,
+            modifier = modifier,
+            onBack = goBack,
+            transitionSpec = { HorizontalSharedAxisNavigationTransitions.forwardTransform() },
+            popTransitionSpec = { HorizontalSharedAxisNavigationTransitions.backwardTransform() },
+            predictivePopTransformSpec = { backEvent ->
+                HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(backEvent, density, scrimColor)
+            }
+        ) { screen -> NavEntry(screen, content = content) }
     }
-    val density = LocalDensity.current
-    val scrimColor = HorizontalSharedAxisNavigationTransitions.scrimColor
-    NavDisplay(
-        backStack = backStack,
-        modifier = modifier,
-        onBack = goBack,
-        transitionSpec = { HorizontalSharedAxisNavigationTransitions.forwardTransform() },
-        popTransitionSpec = { HorizontalSharedAxisNavigationTransitions.backwardTransform() },
-        predictivePopTransformSpec = { backEvent ->
-            HorizontalSharedAxisNavigationTransitions.predictiveBackTransform(backEvent, density, scrimColor)
-        }
-    ) { screen -> NavEntry(screen, content = content) }
 
     if (themeDialog) {
         ThemeDialog(
@@ -798,7 +840,7 @@ private fun UpdatesView(
     val reveal = rememberTopReveal(listState, barState)
     val inputModeManager = LocalInputModeManager.current
     val keyboard = inputModeManager.inputMode == InputMode.Keyboard
-    val pullEnabled = loaded && !isTelevision() && !keyboard
+    val pullEnabled = loaded && !keyboard
     val cards = remember(keyboard) { CardFocus() }
     val playAllFocus = remember { FocusRequester() }
     val playAllState = remember { object { var focused = false } }
@@ -1431,7 +1473,7 @@ private fun AllFilesItem(onClick: (() -> Unit)?, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun isTelevision(): Boolean {
+internal fun isTelevision(): Boolean {
     val context = LocalContext.current
     return remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
 }
@@ -1446,20 +1488,14 @@ private fun BarAction(
     tooltip: String = label,
     tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Below
 ) {
-    val button = @Composable {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(tooltipPosition),
+        tooltip = { PlainTooltip { Text(text = tooltip) } },
+        state = rememberTooltipState()
+    ) {
         IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier, enabled = enabled) {
             Icon(painter = painterResource(icon), contentDescription = label)
         }
-    }
-    if (isTelevision()) {
-        button()
-    } else {
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(tooltipPosition),
-            tooltip = { PlainTooltip { Text(text = tooltip) } },
-            state = rememberTooltipState(),
-            content = button
-        )
     }
 }
 
@@ -1965,7 +2001,7 @@ private fun CoroutineScope.reveal(listState: LazyListState, barState: TopAppBarS
     }
 }
 
-private class CardFocus {
+internal class CardFocus {
     var focused: String? = null
     var keys: List<String> = emptyList()
     val entries = HashMap<String, FocusRequester>()
@@ -2000,7 +2036,7 @@ private fun Failure.text(resources: Resources): String = when (this) {
     Failure.Unverified -> resources.getString(R.string.play_unverified)
 }
 
-private fun ScanProblem.text(resources: Resources): String = when (this) {
+internal fun ScanProblem.text(resources: Resources): String = when (this) {
     ScanProblem.Offline -> resources.getString(R.string.check_offline)
     ScanProblem.ApkMirror -> resources.getString(R.string.apkmirror_failed)
     ScanProblem.ApkMirrorPartial -> resources.getString(R.string.apkmirror_partial)
@@ -2008,7 +2044,7 @@ private fun ScanProblem.text(resources: Resources): String = when (this) {
     is ScanProblem.PlayUnchecked -> resources.getQuantityString(R.plurals.play_unchecked, apps.size, apps.joinToString())
 }
 
-private fun displayVersion(name: String, numberFormat: String): String {
+internal fun displayVersion(name: String, numberFormat: String): String {
     val version = if (name.length > 1 && name[0].lowercaseChar() == 'v' && name[1].isDigit()) name.substring(1) else name
     return if (version.firstOrNull()?.isDigit() == true) numberFormat.format(version) else version
 }
