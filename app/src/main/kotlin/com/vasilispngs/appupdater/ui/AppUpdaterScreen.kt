@@ -540,6 +540,7 @@ internal fun AppUpdaterScreen(
             storageChanges = storageChanges,
             themeMode = themeMode,
             snackbarHostState = snackbarHostState,
+            snackbarFocus = snackbarFocus,
             onSelectTab = selectTvTab,
             onOpenIgnoredApps = openIgnoredApps,
             onBack = goBack,
@@ -798,11 +799,19 @@ internal fun AppUpdaterScreen(
     }
 
     if (themeDialog) {
-        ThemeDialog(
-            current = themeMode,
-            onDismiss = { themeDialog = false },
-            onSelect = onThemeChange
-        )
+        if (television) {
+            TvThemeDialog(
+                current = themeMode,
+                onDismiss = { themeDialog = false },
+                onSelect = onThemeChange
+            )
+        } else {
+            ThemeDialog(
+                current = themeMode,
+                onDismiss = { themeDialog = false },
+                onSelect = onThemeChange
+            )
+        }
     }
 }
 
@@ -1936,7 +1945,7 @@ private fun ThemeDialog(
 }
 
 @Composable
-private fun dialogProperties() = DialogProperties(
+internal fun dialogProperties() = DialogProperties(
     blurBehindRadius = DialogBlurRadius,
     scrimAlpha = if (LocalWindowInfo.current.isCrossWindowBlurEnabled) BLURRED_SCRIM_ALPHA else ScrimDefaults.color.alpha
 )

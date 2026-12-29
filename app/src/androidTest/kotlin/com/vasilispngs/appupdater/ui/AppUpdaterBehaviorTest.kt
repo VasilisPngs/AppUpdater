@@ -388,6 +388,66 @@ class AppUpdaterBehaviorTest {
         compose.onNodeWithText(string(R.string.disabled_apps)).assertIsDisplayed()
     }
 
+    @Test
+    fun tvInitialFocusFirstCardSnackbarAndThemeDialog() {
+        val chrome = entry("Chrome", play = false)
+        val firefox = entry("Firefox", play = true)
+        val signal = entry("Signal", play = true)
+        var uiState by mutableStateOf(loaded(chrome, firefox, signal))
+        var selfUpdate by mutableStateOf<SelfUpdate>(SelfUpdate.Idle)
+        var theme by mutableStateOf(ThemeMode.System)
+        var updateAppCount = 0
+
+        compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = uiState,
+                    themeMode = theme,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = { theme = it },
+                    selfUpdate = selfUpdate,
+                    onUpdateApp = { updateAppCount++ },
+                    television = true
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNodeWithText("Chrome").assertIsDisplayed()
+        val chromeUpdate = compose.activity.getString(R.string.update_app_source, "Chrome", string(R.string.source_apkmirror))
+        compose.onNode(hasContentDescription(chromeUpdate) and isFocused()).assertExists()
+
+        uiState = loaded()
+        selfUpdate = SelfUpdate.Available
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.self_update_available)).assertIsDisplayed()
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
+        compose.waitForIdle()
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitForIdle()
+        assertEquals(1, updateAppCount)
+
+        compose.onNode(hasText(string(R.string.settings)) and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.theme)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.theme_dark)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.ok)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(ThemeMode.Dark, theme)
+    }
+
     private fun string(@StringRes id: Int): String = compose.activity.getString(id)
 
     private fun loaded(

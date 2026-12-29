@@ -7,6 +7,7 @@ import android.net.Uri
 import android.text.format.Formatter
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.CapturedAnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +38,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
@@ -59,16 +64,24 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.relocation.BringIntoViewModifierNode
+import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -83,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation3.runtime.NavBackStack
@@ -103,9 +117,12 @@ import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.OutlinedButtonDefaults
+import androidx.tv.material3.RadioButton
+import androidx.tv.material3.RadioButtonDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Switch
+import androidx.tv.material3.SwitchColors
 import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabDefaults
@@ -126,13 +143,21 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 
 private val TvSidebarWidth = 220.dp
+private val TvSidebarHorizontalPadding = 6.dp
 private val TvPaneGap = 32.dp
 private val TvListHorizontalPadding = 16.dp
 private val TvItemSpacing = 12.dp
 private val TvSectionSpacing = 20.dp
-private val TvMaxPaneWidth = 680.dp
+private val TvMaxPaneWidth = 640.dp
 private val TvBrandIconSize = 20.dp
 private val TvMinTouchTarget = 48.dp
+private val TvRefreshIndicatorSize = 24.dp
+private val TvDialogMinWidth = 320.dp
+private val TvDialogMaxWidth = 440.dp
+private val TvDialogPadding = 24.dp
+private val TvCardScale = ListItemDefaults.scale(focusedScale = 1.02f)
+private val TvButtonScale = ButtonDefaults.scale(focusedScale = 1.05f)
+private val TvOutlinedButtonScale = OutlinedButtonDefaults.scale(focusedScale = 1.05f)
 
 private enum class TvTopTab(@StringRes val labelRes: Int, val screen: Screen) {
     Updates(R.string.updates, Screen.Updates),
@@ -161,6 +186,7 @@ internal fun TvAppUpdaterScreen(
     storageChanges: Flow<Unit>,
     themeMode: ThemeMode,
     snackbarHostState: SnackbarHostState,
+    snackbarFocus: FocusRequester,
     onSelectTab: (Screen) -> Unit,
     onOpenIgnoredApps: () -> Unit,
     onBack: () -> Unit,
@@ -188,9 +214,24 @@ internal fun TvAppUpdaterScreen(
     val resources = LocalResources.current
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val density = LocalDensity.current
+    val updatesRefreshFocus = remember { FocusRequester() }
+    val packagesRefreshFocus = remember { FocusRequester() }
     var focusContent by remember { mutableStateOf(true) }
     var snackbarHeight by remember { mutableIntStateOf(0) }
     val notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) }
+    val snackbarAction = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
+    val hasUpdatesList = updates.isNotEmpty() || (uiState.loaded && notice != null)
+    val hasPackagesList = (!allFiles && onAllFiles != null) || !packages.isNullOrEmpty()
+    val activeUpFocus = when (current) {
+        Screen.Updates -> if (hasUpdatesList) updatesFocus else updatesRefreshFocus
+        Screen.Packages -> when {
+            hasPackagesList -> packagesFocus
+            allFiles -> packagesRefreshFocus
+            else -> FocusRequester.Default
+        }
+        Screen.Settings -> settingsFocus
+        Screen.IgnoredApps -> if (ignoredApps.isNotEmpty()) ignoredFocus else ignoredBackFocus
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -232,6 +273,9 @@ internal fun TvAppUpdaterScreen(
                             Screen.Updates -> TvUpdatesPane(
                                 listState = updatesListState,
                                 focus = updatesFocus,
+                                refreshFocus = updatesRefreshFocus,
+                                snackbarFocus = snackbarFocus,
+                                snackbarAction = snackbarAction,
                                 focusContent = focusContent,
                                 onFocusConsumed = { focusContent = false },
                                 wide = wide,
@@ -240,6 +284,7 @@ internal fun TvAppUpdaterScreen(
                                 bottomPadding = bottomPadding,
                                 loaded = uiState.loaded,
                                 loading = uiState.scanning && !uiState.loaded,
+                                refreshing = uiState.scanning && uiState.loaded,
                                 notice = notice,
                                 updates = updates,
                                 installs = uiState.installs,
@@ -256,9 +301,11 @@ internal fun TvAppUpdaterScreen(
                             Screen.Packages -> TvPackagesPane(
                                 listState = packagesListState,
                                 focus = packagesFocus,
+                                refreshFocus = packagesRefreshFocus,
+                                snackbarFocus = snackbarFocus,
+                                snackbarAction = snackbarAction,
                                 focusContent = focusContent,
                                 onFocusConsumed = { focusContent = false },
-                                wide = wide,
                                 sidebarWidth = sidebarWidth,
                                 paneGap = paneGap,
                                 bottomPadding = bottomPadding,
@@ -274,6 +321,8 @@ internal fun TvAppUpdaterScreen(
                             Screen.Settings -> TvSettingsPane(
                                 listState = settingsListState,
                                 focus = settingsFocus,
+                                snackbarFocus = snackbarFocus,
+                                snackbarAction = snackbarAction,
                                 focusContent = focusContent,
                                 onFocusConsumed = { focusContent = false },
                                 bottomPadding = bottomPadding,
@@ -292,6 +341,8 @@ internal fun TvAppUpdaterScreen(
                                 listState = ignoredListState,
                                 focus = ignoredFocus,
                                 backFocus = ignoredBackFocus,
+                                snackbarFocus = snackbarFocus,
+                                snackbarAction = snackbarAction,
                                 focusContent = focusContent,
                                 onFocusConsumed = { focusContent = false },
                                 bottomPadding = bottomPadding,
@@ -325,7 +376,11 @@ internal fun TvAppUpdaterScreen(
                         .align(Alignment.BottomEnd)
                         .onSizeChanged { snackbarHeight = it.height }
                 ) {
-                    SnackbarHost(hostState = snackbarHostState)
+                    TvSnackbarHost(
+                        hostState = snackbarHostState,
+                        actionFocus = snackbarFocus,
+                        upFocus = activeUpFocus
+                    )
                 }
             }
         }
@@ -402,6 +457,9 @@ private fun TvTopBar(
 private fun TvUpdatesPane(
     listState: LazyListState,
     focus: FocusRequester,
+    refreshFocus: FocusRequester,
+    snackbarFocus: FocusRequester,
+    snackbarAction: Boolean,
     focusContent: Boolean,
     onFocusConsumed: () -> Unit,
     wide: Boolean,
@@ -410,6 +468,7 @@ private fun TvUpdatesPane(
     bottomPadding: Dp,
     loaded: Boolean,
     loading: Boolean,
+    refreshing: Boolean,
     notice: String?,
     updates: List<Pair<InstalledApp, AppUpdateInfo>>,
     installs: Map<String, InstallState>,
@@ -431,7 +490,6 @@ private fun TvUpdatesPane(
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
     val cards = remember { CardFocus() }
-    val refreshFocus = remember { FocusRequester() }
     val playAllFocus = remember { FocusRequester() }
     val playAllState = remember { object { var focused = false } }
     val installList = remember(installs) { installs.entries.toList() }
@@ -448,8 +506,17 @@ private fun TvUpdatesPane(
 
     LaunchedEffect(focusContent, loaded, hasFocusableList) {
         if (!focusContent || !loaded) return@LaunchedEffect
-        val target = if (hasFocusableList) focus else refreshFocus
-        if (!target.tryFocus()) refreshFocus.requestFocusSafely()
+        val firstKey = updates.firstOrNull()?.first?.packageName
+        val focusedFirst = if (firstKey != null) {
+            val entry = cards.entries[firstKey] ?: run { withFrameNanos { }; cards.entries[firstKey] }
+            entry?.tryFocus() == true
+        } else {
+            false
+        }
+        if (!focusedFirst) {
+            val target = if (hasFocusableList) focus else refreshFocus
+            if (!target.tryFocus()) refreshFocus.requestFocusSafely()
+        }
         onFocusConsumed()
     }
 
@@ -485,6 +552,7 @@ private fun TvUpdatesPane(
             modifier = Modifier
                 .width(sidebarWidth)
                 .fillMaxHeight()
+                .padding(horizontal = TvSidebarHorizontalPadding)
                 .focusRestorer(),
             verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
         ) {
@@ -499,6 +567,7 @@ private fun TvUpdatesPane(
                         onClick = onPlayAll,
                         modifier = playAllModifier,
                         colors = tvPrimaryButtonColors(),
+                        scale = TvButtonScale,
                         contentPadding = ButtonDefaults.ButtonWithIconContentPadding
                     ) {
                         Icon(
@@ -514,6 +583,7 @@ private fun TvUpdatesPane(
                         onClick = onCancelAllPlay,
                         modifier = playAllModifier,
                         colors = tvOutlinedButtonColors(),
+                        scale = TvOutlinedButtonScale,
                         border = tvOutlinedButtonBorder(),
                         contentPadding = OutlinedButtonDefaults.ButtonWithIconContentPadding
                     ) {
@@ -530,11 +600,14 @@ private fun TvUpdatesPane(
 
             Button(
                 onClick = onRefresh,
+                enabled = !loading && !refreshing,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = TvMinTouchTarget)
-                    .focusRequester(refreshFocus),
+                    .focusRequester(refreshFocus)
+                    .focusProperties { if (snackbarAction) down = snackbarFocus },
                 colors = tvActionButtonColors(),
+                scale = TvButtonScale,
                 contentPadding = ButtonDefaults.ButtonWithIconContentPadding
             ) {
                 Icon(
@@ -549,37 +622,89 @@ private fun TvUpdatesPane(
 
         Spacer(modifier = Modifier.width(paneGap))
 
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
+                .fillMaxHeight(),
+            contentAlignment = Alignment.TopStart
         ) {
-            Text(
-                text = stringResource(R.string.updates),
-                style = TvMaterialTheme.typography.headlineMedium,
+            Column(
                 modifier = Modifier
-                    .padding(start = TvListHorizontalPadding, bottom = TvItemSpacing)
-                    .semantics { heading() }
-            )
-
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = canScroll,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusRequester(focus)
-                        .focusRestorer(),
-                    contentPadding = PaddingValues(
-                        start = TvListHorizontalPadding,
-                        top = SmallSpacing,
-                        end = TvListHorizontalPadding,
-                        bottom = bottomPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+                    .widthIn(max = TvMaxPaneWidth)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = TvListHorizontalPadding, bottom = TvItemSpacing),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvItemSpacing)
                 ) {
-                    if (showNotice) {
-                        item(key = "notice") {
+                    Text(
+                        text = stringResource(R.string.updates),
+                        style = TvMaterialTheme.typography.headlineMedium,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    AnimatedVisibility(
+                        visible = refreshing,
+                        enter = fadeIn(fade),
+                        exit = fadeOut(fade)
+                    ) {
+                        LoadingIndicator(modifier = Modifier.size(TvRefreshIndicatorSize))
+                    }
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val emptyMinHeight = (maxHeight - SmallSpacing - bottomPadding).coerceAtLeast(0.dp)
+                    LazyColumn(
+                        state = listState,
+                        userScrollEnabled = canScroll,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRequester(focus)
+                            .focusRestorer(),
+                        contentPadding = PaddingValues(
+                            start = TvListHorizontalPadding,
+                            top = SmallSpacing,
+                            end = TvListHorizontalPadding,
+                            bottom = bottomPadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+                    ) {
+                        if (showNotice) {
+                            item(key = "notice") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(fade, placement, fade),
+                                    shape = TvMaterialTheme.shapes.medium,
+                                    colors = SurfaceDefaults.colors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = TvMaterialTheme.colorScheme.onSurface
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(TvItemSpacing),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_warning),
+                                            contentDescription = null,
+                                            tint = TvMaterialTheme.colorScheme.error
+                                        )
+                                        Text(
+                                            text = notice,
+                                            style = TvMaterialTheme.typography.bodyMedium,
+                                            color = TvMaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        itemsIndexed(installList, key = { _, install -> install.key }) { _, (_, state) ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -590,111 +715,88 @@ private fun TvUpdatesPane(
                                     contentColor = TvMaterialTheme.colorScheme.onSurface
                                 )
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(TvItemSpacing),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(SmallSpacing)
                                 ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_warning),
-                                        contentDescription = null,
-                                        tint = TvMaterialTheme.colorScheme.error
-                                    )
                                     Text(
-                                        text = notice,
-                                        style = TvMaterialTheme.typography.bodyMedium,
-                                        color = TvMaterialTheme.colorScheme.onSurfaceVariant
+                                        text = state.appName,
+                                        style = TvMaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 }
                             }
                         }
-                    }
 
-                    itemsIndexed(installList, key = { _, install -> install.key }) { _, (_, state) ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(fade, placement, fade),
-                            shape = TvMaterialTheme.shapes.medium,
-                            colors = SurfaceDefaults.colors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = TvMaterialTheme.colorScheme.onSurface
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(SmallSpacing)
-                            ) {
-                                Text(
-                                    text = state.appName,
-                                    style = TvMaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-
-                    if (updates.isEmpty() && loaded) {
-                        item(key = "empty") {
-                            if (notice == null) {
-                                TvEmptyState(
-                                    symbol = R.drawable.ic_up_to_date,
-                                    title = stringResource(R.string.all_up_to_date),
-                                    modifier = Modifier.animateItem(fade, placement, fade)
-                                )
-                            } else {
-                                TvEmptyState(
-                                    symbol = R.drawable.ic_warning_large,
-                                    title = stringResource(R.string.check_failed),
-                                    message = notice,
-                                    modifier = Modifier.animateItem(fade, placement, fade)
-                                ) {
-                                    Button(
-                                        onClick = onRefresh,
-                                        modifier = Modifier.heightIn(min = TvMinTouchTarget),
-                                        colors = tvPrimaryButtonColors()
+                        if (updates.isEmpty() && loaded) {
+                            item(key = "empty") {
+                                if (notice == null) {
+                                    TvEmptyState(
+                                        symbol = R.drawable.ic_up_to_date,
+                                        title = stringResource(R.string.all_up_to_date),
+                                        modifier = Modifier
+                                            .heightIn(min = emptyMinHeight)
+                                            .animateItem(fade, placement, fade)
+                                    )
+                                } else {
+                                    TvEmptyState(
+                                        symbol = R.drawable.ic_warning_large,
+                                        title = stringResource(R.string.check_failed),
+                                        message = notice,
+                                        modifier = Modifier
+                                            .heightIn(min = emptyMinHeight)
+                                            .animateItem(fade, placement, fade)
                                     ) {
-                                        Text(text = stringResource(R.string.try_again))
+                                        Button(
+                                            onClick = onRefresh,
+                                            enabled = !refreshing,
+                                            modifier = Modifier
+                                                .heightIn(min = TvMinTouchTarget)
+                                                .focusProperties { if (snackbarAction) down = snackbarFocus },
+                                            colors = tvPrimaryButtonColors(),
+                                            scale = TvButtonScale
+                                        ) {
+                                            Text(text = stringResource(R.string.try_again))
+                                        }
                                     }
                                 }
                             }
                         }
+
+                        itemsIndexed(updates, key = { _, (app, _) -> app.packageName }) { index, (app, update) ->
+                            TvUpdateCard(
+                                app = app,
+                                update = update,
+                                install = playInstalls[app.packageName],
+                                cards = cards,
+                                context = context,
+                                iconSizePx = iconSizePx,
+                                motion = motion,
+                                wide = wide,
+                                downFocus = snackbarFocus.takeIf { index == updates.lastIndex && snackbarAction },
+                                onApkMirror = onApkMirror,
+                                onPlay = onPlay,
+                                onCancelPlay = onCancelPlay,
+                                onIgnore = onIgnore,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem(fade, placement, fade)
+                            )
+                        }
                     }
 
-                    itemsIndexed(updates, key = { _, (app, _) -> app.packageName }) { _, (app, update) ->
-                        TvUpdateCard(
-                            app = app,
-                            update = update,
-                            install = playInstalls[app.packageName],
-                            cards = cards,
-                            context = context,
-                            iconSizePx = iconSizePx,
-                            motion = motion,
-                            wide = wide,
-                            onApkMirror = onApkMirror,
-                            onPlay = onPlay,
-                            onCancelPlay = onCancelPlay,
-                            onIgnore = onIgnore,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(fade, placement, fade)
-                        )
+                    AnimatedVisibility(
+                        visible = loading,
+                        enter = fadeIn(fade),
+                        exit = fadeOut(fade),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        LoadingIndicator()
                     }
-                }
-
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = loading,
-                    enter = fadeIn(fade),
-                    exit = fadeOut(fade),
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    LoadingIndicator()
                 }
             }
         }
@@ -711,6 +813,7 @@ private fun TvUpdateCard(
     iconSizePx: Int,
     motion: MotionScheme,
     wide: Boolean,
+    downFocus: FocusRequester?,
     onApkMirror: (String) -> Unit,
     onPlay: (AppUpdateInfo) -> Unit,
     onCancelPlay: (String) -> Unit,
@@ -747,7 +850,12 @@ private fun TvUpdateCard(
     }
 
     val bothSources = update.playUpdate != null && update.apkMirrorUrl != null
-    val inlineActions = wide && !bothSources
+    val contentStart = if (wide) AppIconSize + 16.dp else 0.dp
+    val downModifier = if (downFocus != null) {
+        Modifier.focusProperties { down = downFocus }
+    } else {
+        Modifier
+    }
     val percent = remember { NumberFormat.getPercentInstance() }
     val cancelLabel = install?.progress?.let {
         stringResource(R.string.cancel_progress, percent.format(it))
@@ -765,74 +873,16 @@ private fun TvUpdateCard(
         stringResource(R.string.update_app_source, update.appName, stringResource(R.string.source_apkmirror))
     }
 
-    val actions = @Composable {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(SmallSpacing),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (install != null) {
-                OutlinedButton(
-                    onClick = { onCancelPlay(packageName) },
-                    modifier = Modifier
-                        .heightIn(min = TvMinTouchTarget)
-                        .focusRequester(playFocus),
-                    colors = tvOutlinedButtonColors(),
-                    border = tvOutlinedButtonBorder(),
-                    contentPadding = OutlinedButtonDefaults.ButtonWithIconContentPadding
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = update.appName,
-                        modifier = Modifier.size(OutlinedButtonDefaults.IconSize)
-                    )
-                    Spacer(modifier = Modifier.width(OutlinedButtonDefaults.IconSpacing))
-                    Text(
-                        text = cancelLabel,
-                        style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
-                        maxLines = 1
-                    )
-                }
-            } else if (update.playUpdate != null) {
-                TvSourceButton(
-                    text = playText,
-                    icon = R.drawable.ic_source_play,
-                    source = playSource,
-                    onClick = { onPlay(update) },
-                    modifier = Modifier.focusRequester(playFocus)
-                )
-            }
-            update.apkMirrorUrl?.let { url ->
-                TvSourceButton(
-                    text = apkMirrorText,
-                    icon = R.drawable.ic_source_apkmirror,
-                    source = apkMirrorSource,
-                    enabled = install == null,
-                    onClick = { onApkMirror(url) },
-                    modifier = Modifier.focusRequester(apkMirrorFocus)
-                )
-            }
-            IconButton(
-                onClick = { onIgnore(packageName, update.appName) },
-                enabled = install == null,
-                modifier = Modifier.size(TvMinTouchTarget),
-                colors = tvIconButtonColors()
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_visibility_off),
-                    contentDescription = stringResource(R.string.ignore_app, update.appName)
-                )
-            }
-        }
-    }
-
     Surface(
-        modifier = modifier.onFocusChanged {
-            if (it.hasFocus) {
-                cards.focused = packageName
-            } else if (cards.focused == packageName) {
-                cards.focused = null
-            }
-        },
+        modifier = modifier
+            .then(BringWholeCardIntoViewElement)
+            .onFocusChanged {
+                if (it.hasFocus) {
+                    cards.focused = packageName
+                } else if (cards.focused == packageName) {
+                    cards.focused = null
+                }
+            },
         shape = TvMaterialTheme.shapes.medium,
         colors = SurfaceDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -848,7 +898,7 @@ private fun TvUpdateCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
                     CapturedAnimatedVisibility(
@@ -925,8 +975,6 @@ private fun TvUpdateCard(
                         )
                     }
                 }
-
-                if (inlineActions) actions()
             }
 
             CapturedAnimatedVisibility(
@@ -942,11 +990,78 @@ private fun TvUpdateCard(
                 )
                 LinearWavyProgressIndicator(
                     progress = { if (progress == null) Float.NaN else animatedProgress },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = contentStart)
                 )
             }
 
-            if (!inlineActions) actions()
+            Row(
+                modifier = Modifier.padding(start = contentStart),
+                horizontalArrangement = Arrangement.spacedBy(TvItemSpacing),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (install != null) {
+                    OutlinedButton(
+                        onClick = { onCancelPlay(packageName) },
+                        modifier = Modifier
+                            .heightIn(min = TvMinTouchTarget)
+                            .focusRequester(playFocus)
+                            .then(downModifier),
+                        colors = tvOutlinedButtonColors(),
+                        scale = TvOutlinedButtonScale,
+                        border = tvOutlinedButtonBorder(),
+                        contentPadding = OutlinedButtonDefaults.ButtonWithIconContentPadding
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = update.appName,
+                            modifier = Modifier.size(OutlinedButtonDefaults.IconSize)
+                        )
+                        Spacer(modifier = Modifier.width(OutlinedButtonDefaults.IconSpacing))
+                        Text(
+                            text = cancelLabel,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
+                            maxLines = 1
+                        )
+                    }
+                } else if (update.playUpdate != null) {
+                    TvSourceButton(
+                        text = playText,
+                        icon = R.drawable.ic_source_play,
+                        source = playSource,
+                        onClick = { onPlay(update) },
+                        modifier = Modifier
+                            .focusRequester(playFocus)
+                            .then(downModifier)
+                    )
+                }
+                update.apkMirrorUrl?.let { url ->
+                    TvSourceButton(
+                        text = apkMirrorText,
+                        icon = R.drawable.ic_source_apkmirror,
+                        source = apkMirrorSource,
+                        enabled = install == null,
+                        onClick = { onApkMirror(url) },
+                        modifier = Modifier
+                            .focusRequester(apkMirrorFocus)
+                            .then(downModifier)
+                    )
+                }
+                IconButton(
+                    onClick = { onIgnore(packageName, update.appName) },
+                    enabled = install == null,
+                    modifier = Modifier
+                        .size(TvMinTouchTarget)
+                        .then(downModifier),
+                    colors = tvIconButtonColors()
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_visibility_off),
+                        contentDescription = stringResource(R.string.ignore_app, update.appName)
+                    )
+                }
+            }
         }
     }
 }
@@ -965,6 +1080,7 @@ private fun TvSourceButton(
         enabled = enabled,
         modifier = modifier.heightIn(min = TvMinTouchTarget),
         colors = tvActionButtonColors(),
+        scale = TvButtonScale,
         contentPadding = ButtonDefaults.ButtonWithIconContentPadding
     ) {
         Icon(
@@ -981,9 +1097,11 @@ private fun TvSourceButton(
 private fun TvPackagesPane(
     listState: LazyListState,
     focus: FocusRequester,
+    refreshFocus: FocusRequester,
+    snackbarFocus: FocusRequester,
+    snackbarAction: Boolean,
     focusContent: Boolean,
     onFocusConsumed: () -> Unit,
-    wide: Boolean,
     sidebarWidth: Dp,
     paneGap: Dp,
     bottomPadding: Dp,
@@ -1006,7 +1124,6 @@ private fun TvPackagesPane(
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
-    val refreshFocus = remember { FocusRequester() }
     val loading = allFiles && packages == null
     val hasFocusableList = (!allFiles && onAllFiles != null) || !packages.isNullOrEmpty()
 
@@ -1027,16 +1144,20 @@ private fun TvPackagesPane(
                 modifier = Modifier
                     .width(sidebarWidth)
                     .fillMaxHeight()
+                    .padding(horizontal = TvSidebarHorizontalPadding)
                     .focusRestorer(),
                 verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
             ) {
                 Button(
                     onClick = onRefresh,
+                    enabled = !loading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = TvMinTouchTarget)
-                        .focusRequester(refreshFocus),
+                        .focusRequester(refreshFocus)
+                        .focusProperties { if (snackbarAction) down = snackbarFocus },
                     colors = tvActionButtonColors(),
+                    scale = TvButtonScale,
                     contentPadding = ButtonDefaults.ButtonWithIconContentPadding
                 ) {
                     Icon(
@@ -1051,89 +1172,109 @@ private fun TvPackagesPane(
             Spacer(modifier = Modifier.width(paneGap))
         }
 
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
-                .then(if (!allFiles && wide) Modifier.widthIn(max = TvMaxPaneWidth) else Modifier)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.TopStart
         ) {
-            Text(
-                text = stringResource(R.string.install_bundle),
-                style = TvMaterialTheme.typography.headlineMedium,
+            Column(
                 modifier = Modifier
-                    .padding(start = TvListHorizontalPadding, bottom = TvItemSpacing)
-                    .semantics { heading() }
-            )
-
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = canScroll,
+                    .widthIn(max = TvMaxPaneWidth)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+            ) {
+                Text(
+                    text = stringResource(R.string.install_bundle),
+                    style = TvMaterialTheme.typography.headlineMedium,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .focusRequester(focus)
-                        .focusRestorer(),
-                    contentPadding = PaddingValues(
-                        start = TvListHorizontalPadding,
-                        top = SmallSpacing,
-                        end = TvListHorizontalPadding,
-                        bottom = bottomPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
-                ) {
-                    if (!allFiles) {
-                        item(key = "all-files") {
-                            TvAllFilesCard(
-                                onClick = onAllFiles,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem(fade, placement, fade)
-                            )
-                        }
-                    } else if (packages != null && packages.isEmpty()) {
-                        item(key = "empty") {
-                            TvEmptyState(
-                                symbol = R.drawable.ic_apk_install_large,
-                                title = stringResource(R.string.no_packages),
-                                message = stringResource(R.string.no_packages_note),
-                                modifier = Modifier.animateItem(fade, placement, fade)
-                            )
-                        }
-                    } else if (!packages.isNullOrEmpty()) {
-                        itemsIndexed(packages, key = { _, file -> file.uri.toString() }) { _, file ->
-                            val size = remember(context, file.size) { Formatter.formatShortFileSize(context, file.size) }
-                            ListItem(
-                                selected = false,
-                                onClick = { onSelect(file.uri) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem(fade, placement, fade),
-                                leadingContent = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_apk_install),
-                                        contentDescription = null
-                                    )
-                                },
-                                headlineContent = {
-                                    Text(text = file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                },
-                                supportingContent = {
-                                    Text(text = stringResource(R.string.package_meta, file.location, size))
-                                },
-                                colors = tvCardColors(),
-                                shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
-                            )
+                        .padding(start = TvListHorizontalPadding, bottom = TvItemSpacing)
+                        .semantics { heading() }
+                )
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val emptyMinHeight = (maxHeight - SmallSpacing - bottomPadding).coerceAtLeast(0.dp)
+                    LazyColumn(
+                        state = listState,
+                        userScrollEnabled = canScroll,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRequester(focus)
+                            .focusRestorer(),
+                        contentPadding = PaddingValues(
+                            start = TvListHorizontalPadding,
+                            top = SmallSpacing,
+                            end = TvListHorizontalPadding,
+                            bottom = bottomPadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+                    ) {
+                        if (!allFiles) {
+                            item(key = "all-files") {
+                                TvAllFilesCard(
+                                    onClick = onAllFiles,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusProperties { if (snackbarAction) down = snackbarFocus }
+                                        .animateItem(fade, placement, fade)
+                                )
+                            }
+                        } else if (packages != null && packages.isEmpty()) {
+                            item(key = "empty") {
+                                TvEmptyState(
+                                    symbol = R.drawable.ic_apk_install_large,
+                                    title = stringResource(R.string.no_packages),
+                                    message = stringResource(R.string.no_packages_note),
+                                    modifier = Modifier
+                                        .heightIn(min = emptyMinHeight)
+                                        .animateItem(fade, placement, fade)
+                                )
+                            }
+                        } else if (!packages.isNullOrEmpty()) {
+                            itemsIndexed(packages, key = { _, file -> file.uri.toString() }) { index, file ->
+                                val size = remember(context, file.size) { Formatter.formatShortFileSize(context, file.size) }
+                                val isLast = index == packages.lastIndex
+                                ListItem(
+                                    selected = false,
+                                    onClick = { onSelect(file.uri) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isLast) {
+                                                Modifier.focusProperties { if (snackbarAction) down = snackbarFocus }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .animateItem(fade, placement, fade),
+                                    leadingContent = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_apk_install),
+                                            contentDescription = null
+                                        )
+                                    },
+                                    headlineContent = {
+                                        Text(text = file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        Text(text = stringResource(R.string.package_meta, file.location, size))
+                                    },
+                                    colors = tvCardColors(),
+                                    scale = TvCardScale,
+                                    shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
+                                )
+                            }
                         }
                     }
-                }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = loading,
-                    enter = fadeIn(fade),
-                    exit = fadeOut(fade),
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    LoadingIndicator()
+                    AnimatedVisibility(
+                        visible = loading,
+                        enter = fadeIn(fade),
+                        exit = fadeOut(fade),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        LoadingIndicator()
+                    }
                 }
             }
         }
@@ -1168,6 +1309,7 @@ private fun TvAllFilesCard(onClick: (() -> Unit)?, modifier: Modifier = Modifier
             headlineContent = { Text(text = stringResource(R.string.all_files_access)) },
             supportingContent = { Text(text = description) },
             colors = tvCardColors(),
+            scale = TvCardScale,
             shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
         )
     } else {
@@ -1211,6 +1353,8 @@ private fun TvAllFilesCard(onClick: (() -> Unit)?, modifier: Modifier = Modifier
 private fun TvSettingsPane(
     listState: LazyListState,
     focus: FocusRequester,
+    snackbarFocus: FocusRequester,
+    snackbarAction: Boolean,
     focusContent: Boolean,
     onFocusConsumed: () -> Unit,
     bottomPadding: Dp,
@@ -1235,109 +1379,123 @@ private fun TvSettingsPane(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = TvMaxPaneWidth)
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopStart
     ) {
-        Text(
-            text = stringResource(R.string.settings),
-            style = TvMaterialTheme.typography.headlineMedium,
+        Column(
             modifier = Modifier
-                .padding(start = TvListHorizontalPadding, bottom = TvItemSpacing)
-                .semantics { heading() }
-        )
-
-        LazyColumn(
-            state = listState,
-            userScrollEnabled = canScroll,
-            modifier = Modifier
-                .fillMaxSize()
-                .focusRestorer(),
-            contentPadding = PaddingValues(
-                start = TvListHorizontalPadding,
-                top = SmallSpacing,
-                end = TvListHorizontalPadding,
-                bottom = bottomPadding
-            ),
-            verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+                .widthIn(max = TvMaxPaneWidth)
+                .fillMaxWidth()
+                .fillMaxHeight()
         ) {
-            item(key = "updates-header") {
-                TvSectionHeader(
-                    text = stringResource(R.string.updates),
-                    modifier = Modifier.animateItem(fade, placement, fade)
-                )
-            }
+            Text(
+                text = stringResource(R.string.settings),
+                style = TvMaterialTheme.typography.headlineMedium,
+                modifier = Modifier
+                    .padding(start = TvListHorizontalPadding, bottom = TvItemSpacing)
+                    .semantics { heading() }
+            )
 
-            item(key = "disabled-apps") {
-                ListItem(
-                    selected = false,
-                    onClick = { onIncludeDisabledAppsChange(!includeDisabledApps) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus)
-                        .semantics {
-                            role = Role.Switch
-                            toggleableState = ToggleableState(includeDisabledApps)
-                        }
-                        .animateItem(fade, placement, fade),
-                    headlineContent = { Text(text = stringResource(R.string.disabled_apps)) },
-                    supportingContent = { Text(text = stringResource(R.string.disabled_apps_description)) },
-                    trailingContent = {
-                        Switch(
-                            checked = includeDisabledApps,
-                            onCheckedChange = null,
-                            thumbContent = { TvSwitchThumb(checked = includeDisabledApps) }
-                        )
-                    },
-                    colors = tvCardColors(),
-                    shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
-                )
-            }
+            LazyColumn(
+                state = listState,
+                userScrollEnabled = canScroll,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRestorer(),
+                contentPadding = PaddingValues(
+                    start = TvListHorizontalPadding,
+                    top = SmallSpacing,
+                    end = TvListHorizontalPadding,
+                    bottom = bottomPadding
+                ),
+                verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+            ) {
+                item(key = "updates-header") {
+                    TvSectionHeader(
+                        text = stringResource(R.string.updates),
+                        modifier = Modifier.animateItem(fade, placement, fade)
+                    )
+                }
 
-            item(key = "ignored-apps") {
-                ListItem(
-                    selected = false,
-                    onClick = onIgnoredApps,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem(fade, placement, fade),
-                    headlineContent = { Text(text = stringResource(R.string.ignored_apps)) },
-                    trailingContent = {
-                        Text(
-                            text = if (ignoredAppsCount == 0) {
-                                stringResource(R.string.ignored_apps_none)
-                            } else {
-                                pluralStringResource(R.plurals.ignored_apps_count, ignoredAppsCount, ignoredAppsCount)
+                item(key = "disabled-apps") {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val focused by interactionSource.collectIsFocusedAsState()
+                    ListItem(
+                        selected = false,
+                        onClick = { onIncludeDisabledAppsChange(!includeDisabledApps) },
+                        interactionSource = interactionSource,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focus)
+                            .semantics {
+                                role = Role.Switch
+                                toggleableState = ToggleableState(includeDisabledApps)
                             }
-                        )
-                    },
-                    colors = tvCardColors(),
-                    shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
-                )
-            }
+                            .animateItem(fade, placement, fade),
+                        headlineContent = { Text(text = stringResource(R.string.disabled_apps)) },
+                        supportingContent = { Text(text = stringResource(R.string.disabled_apps_description)) },
+                        trailingContent = {
+                            Switch(
+                                checked = includeDisabledApps,
+                                onCheckedChange = null,
+                                colors = tvSwitchColors(focused = focused),
+                                thumbContent = { TvSwitchThumb(checked = includeDisabledApps) }
+                            )
+                        },
+                        colors = tvCardColors(),
+                        scale = TvCardScale,
+                        shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
+                    )
+                }
 
-            item(key = "appearance-header") {
-                TvSectionHeader(
-                    text = stringResource(R.string.appearance),
-                    modifier = Modifier
-                        .padding(top = SmallSpacing)
-                        .animateItem(fade, placement, fade)
-                )
-            }
+                item(key = "ignored-apps") {
+                    ListItem(
+                        selected = false,
+                        onClick = onIgnoredApps,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(fade, placement, fade),
+                        headlineContent = { Text(text = stringResource(R.string.ignored_apps)) },
+                        trailingContent = {
+                            Text(
+                                text = if (ignoredAppsCount == 0) {
+                                    stringResource(R.string.ignored_apps_none)
+                                } else {
+                                    pluralStringResource(R.plurals.ignored_apps_count, ignoredAppsCount, ignoredAppsCount)
+                                }
+                            )
+                        },
+                        colors = tvCardColors(),
+                        scale = TvCardScale,
+                        shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
+                    )
+                }
 
-            item(key = "theme") {
-                ListItem(
-                    selected = false,
-                    onClick = onTheme,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem(fade, placement, fade),
-                    headlineContent = { Text(text = stringResource(R.string.theme)) },
-                    trailingContent = { Text(text = stringResource(themeMode.labelRes)) },
-                    colors = tvCardColors(),
-                    shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
-                )
+                item(key = "appearance-header") {
+                    TvSectionHeader(
+                        text = stringResource(R.string.appearance),
+                        modifier = Modifier
+                            .padding(top = SmallSpacing)
+                            .animateItem(fade, placement, fade)
+                    )
+                }
+
+                item(key = "theme") {
+                    ListItem(
+                        selected = false,
+                        onClick = onTheme,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusProperties { if (snackbarAction) down = snackbarFocus }
+                            .animateItem(fade, placement, fade),
+                        headlineContent = { Text(text = stringResource(R.string.theme)) },
+                        trailingContent = { Text(text = stringResource(themeMode.labelRes)) },
+                        colors = tvCardColors(),
+                        scale = TvCardScale,
+                        shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
+                    )
+                }
             }
         }
     }
@@ -1348,6 +1506,8 @@ private fun TvIgnoredAppsPane(
     listState: LazyListState,
     focus: FocusRequester,
     backFocus: FocusRequester,
+    snackbarFocus: FocusRequester,
+    snackbarAction: Boolean,
     focusContent: Boolean,
     onFocusConsumed: () -> Unit,
     bottomPadding: Dp,
@@ -1398,132 +1558,291 @@ private fun TvIgnoredAppsPane(
         if (entry?.tryFocus() != true) backFocus.requestFocusSafely()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = TvMaxPaneWidth)
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopStart
     ) {
-        Row(
-            modifier = Modifier.padding(start = TvListHorizontalPadding, bottom = TvItemSpacing),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(TvItemSpacing)
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(TvMinTouchTarget)
-                    .focusRequester(backFocus),
-                colors = tvIconButtonColors()
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_back),
-                    contentDescription = stringResource(R.string.back)
-                )
-            }
-            Text(
-                text = stringResource(R.string.ignored_apps),
-                style = TvMaterialTheme.typography.headlineMedium,
-                modifier = Modifier.semantics { heading() }
-            )
-        }
-
-        LazyColumn(
-            state = listState,
-            userScrollEnabled = canScroll,
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .focusRequester(focus)
-                .focusRestorer(),
-            contentPadding = PaddingValues(
-                start = TvListHorizontalPadding,
-                top = SmallSpacing,
-                end = TvListHorizontalPadding,
-                bottom = bottomPadding
-            ),
-            verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+                .widthIn(max = TvMaxPaneWidth)
+                .fillMaxWidth()
+                .fillMaxHeight()
         ) {
-            if (labeled.isEmpty()) {
-                item(key = "empty") {
-                    TvEmptyState(
-                        symbol = R.drawable.ic_visibility_off_large,
-                        title = stringResource(R.string.no_ignored_apps),
-                        modifier = Modifier.animateItem(fade, placement, fade)
+            Row(
+                modifier = Modifier.padding(start = TvListHorizontalPadding, bottom = TvItemSpacing),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvItemSpacing)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(TvMinTouchTarget)
+                        .focusRequester(backFocus)
+                        .focusProperties { if (labeled.isEmpty() && snackbarAction) down = snackbarFocus },
+                    colors = tvIconButtonColors()
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_arrow_back),
+                        contentDescription = stringResource(R.string.back)
                     )
                 }
-            } else {
-                itemsIndexed(labeled, key = { _, (app, _) -> app.packageName }) { _, (app, label) ->
-                    val packageName = app.packageName
-                    val actionFocus = remember { FocusRequester() }
-                    DisposableEffect(cards, packageName) {
-                        cards.entries[packageName] = actionFocus
-                        onDispose { cards.entries.remove(packageName) }
-                    }
-                    val iconBitmap by produceState(AppIconCache.peek(packageName, iconSizePx), packageName, iconSizePx) {
-                        val cached = AppIconCache.peek(packageName, iconSizePx)
-                        value = cached ?: withContext(Dispatchers.IO) {
-                            AppIconCache.load(context, packageName, iconSizePx)
+                Text(
+                    text = stringResource(R.string.ignored_apps),
+                    style = TvMaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() }
+                )
+            }
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val emptyMinHeight = (maxHeight - SmallSpacing - bottomPadding).coerceAtLeast(0.dp)
+                LazyColumn(
+                    state = listState,
+                    userScrollEnabled = canScroll,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(focus)
+                        .focusRestorer(),
+                    contentPadding = PaddingValues(
+                        start = TvListHorizontalPadding,
+                        top = SmallSpacing,
+                        end = TvListHorizontalPadding,
+                        bottom = bottomPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+                ) {
+                    if (labeled.isEmpty()) {
+                        item(key = "empty") {
+                            TvEmptyState(
+                                symbol = R.drawable.ic_visibility_off_large,
+                                title = stringResource(R.string.no_ignored_apps),
+                                modifier = Modifier
+                                    .heightIn(min = emptyMinHeight)
+                                    .animateItem(fade, placement, fade)
+                            )
                         }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged {
-                                if (it.hasFocus) {
-                                    cards.focused = packageName
-                                } else if (cards.focused == packageName) {
-                                    cards.focused = null
+                    } else {
+                        itemsIndexed(labeled, key = { _, (app, _) -> app.packageName }) { index, (app, label) ->
+                            val packageName = app.packageName
+                            val isLast = index == labeled.lastIndex
+                            val actionFocus = remember { FocusRequester() }
+                            DisposableEffect(cards, packageName) {
+                                cards.entries[packageName] = actionFocus
+                                onDispose { cards.entries.remove(packageName) }
+                            }
+                            val iconBitmap by produceState(AppIconCache.peek(packageName, iconSizePx), packageName, iconSizePx) {
+                                val cached = AppIconCache.peek(packageName, iconSizePx)
+                                value = cached ?: withContext(Dispatchers.IO) {
+                                    AppIconCache.load(context, packageName, iconSizePx)
                                 }
                             }
-                            .animateItem(fade, placement, fade),
-                        shape = TvMaterialTheme.shapes.medium,
-                        colors = SurfaceDefaults.colors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            contentColor = TvMaterialTheme.colorScheme.onSurface
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
-                                CapturedAnimatedVisibility(
-                                    visible = iconBitmap != null,
-                                    enter = fadeIn(fade),
-                                    exit = fadeOut(fade)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(BringWholeCardIntoViewElement)
+                                    .onFocusChanged {
+                                        if (it.hasFocus) {
+                                            cards.focused = packageName
+                                        } else if (cards.focused == packageName) {
+                                            cards.focused = null
+                                        }
+                                    }
+                                    .animateItem(fade, placement, fade),
+                                shape = TvMaterialTheme.shapes.medium,
+                                colors = SurfaceDefaults.colors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = TvMaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    iconBitmap?.let { bitmap ->
-                                        Image(
-                                            bitmap = bitmap,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(AppIconSize),
-                                            contentScale = ContentScale.Fit
+                                    Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
+                                        CapturedAnimatedVisibility(
+                                            visible = iconBitmap != null,
+                                            enter = fadeIn(fade),
+                                            exit = fadeOut(fade)
+                                        ) {
+                                            iconBitmap?.let { bitmap ->
+                                                Image(
+                                                    bitmap = bitmap,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(AppIconSize),
+                                                    contentScale = ContentScale.Fit
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = label,
+                                        style = TvMaterialTheme.typography.titleMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onUnignore(packageName) },
+                                        modifier = Modifier
+                                            .size(TvMinTouchTarget)
+                                            .focusRequester(actionFocus)
+                                            .then(
+                                                if (isLast) {
+                                                    Modifier.focusProperties { if (snackbarAction) down = snackbarFocus }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        colors = tvIconButtonColors()
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_close),
+                                            contentDescription = stringResource(R.string.unignore_app, label)
                                         )
                                     }
                                 }
                             }
-                            Text(
-                                text = label,
-                                style = TvMaterialTheme.typography.titleMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { onUnignore(packageName) },
-                                modifier = Modifier
-                                    .size(TvMinTouchTarget)
-                                    .focusRequester(actionFocus),
-                                colors = tvIconButtonColors()
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = stringResource(R.string.unignore_app, label)
-                                )
-                            }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSnackbarHost(
+    hostState: SnackbarHostState,
+    actionFocus: FocusRequester,
+    upFocus: FocusRequester
+) {
+    SnackbarHost(hostState = hostState) { data ->
+        val actionLabel = data.visuals.actionLabel
+        Surface(
+            modifier = Modifier.widthIn(max = TvMaxPaneWidth),
+            shape = TvMaterialTheme.shapes.medium,
+            colors = SurfaceDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = TvMaterialTheme.colorScheme.onSurface
+            ),
+            border = Border(
+                border = BorderStroke(1.dp, TvMaterialTheme.colorScheme.borderVariant),
+                shape = TvMaterialTheme.shapes.medium
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = TvMinTouchTarget)
+                    .padding(
+                        start = 16.dp,
+                        top = 8.dp,
+                        end = if (actionLabel != null) 8.dp else 16.dp,
+                        bottom = 8.dp
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(TvItemSpacing),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = data.visuals.message,
+                    style = TvMaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (actionLabel != null) {
+                    Button(
+                        onClick = { data.performAction() },
+                        modifier = Modifier
+                            .heightIn(min = TvMinTouchTarget)
+                            .focusRequester(actionFocus)
+                            .focusProperties { up = upFocus },
+                        colors = tvPrimaryButtonColors(),
+                        scale = TvButtonScale
+                    ) {
+                        Text(text = actionLabel, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TvThemeDialog(
+    current: ThemeMode,
+    onDismiss: () -> Unit,
+    onSelect: (ThemeMode) -> Unit
+) {
+    val focus = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+
+    Dialog(onDismissRequest = onDismiss, properties = dialogProperties()) {
+        Surface(
+            modifier = Modifier.widthIn(min = TvDialogMinWidth, max = TvDialogMaxWidth),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = SurfaceDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = TvMaterialTheme.colorScheme.onSurface
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(TvDialogPadding),
+                verticalArrangement = Arrangement.spacedBy(TvListHorizontalPadding)
+            ) {
+                Text(
+                    text = stringResource(R.string.theme),
+                    style = TvMaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState, enabled = scrollState.canScrollForward || scrollState.canScrollBackward)
+                        .padding(vertical = 4.dp)
+                        .selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(SmallSpacing)
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        val selected = mode == current
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val focused by interactionSource.collectIsFocusedAsState()
+                        ListItem(
+                            selected = selected,
+                            onClick = { onSelect(mode) },
+                            interactionSource = interactionSource,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (selected) Modifier.focusRequester(focus) else Modifier),
+                            leadingContent = {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = null,
+                                    colors = tvRadioButtonColors(focused = focused)
+                                )
+                            },
+                            headlineContent = { Text(text = stringResource(mode.labelRes)) },
+                            colors = tvDialogOptionColors(),
+                            scale = TvCardScale,
+                            shape = ListItemDefaults.shape(shape = TvMaterialTheme.shapes.medium)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = TvMinTouchTarget),
+                        colors = tvPrimaryButtonColors(),
+                        scale = TvButtonScale
+                    ) {
+                        Text(text = stringResource(R.string.ok))
                     }
                 }
             }
@@ -1554,7 +1873,7 @@ private fun TvEmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 48.dp),
+            .padding(horizontal = 16.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(SmallSpacing, Alignment.CenterVertically)
     ) {
@@ -1590,6 +1909,18 @@ private fun tvCardColors(): ListItemColors = ListItemDefaults.colors(
     focusedContentColor = TvMaterialTheme.colorScheme.inverseOnSurface,
     disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
     disabledContentColor = TvMaterialTheme.colorScheme.onSurface
+)
+
+@Composable
+private fun tvDialogOptionColors(): ListItemColors = ListItemDefaults.colors(
+    containerColor = Color.Transparent,
+    contentColor = TvMaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = TvMaterialTheme.colorScheme.inverseSurface,
+    focusedContentColor = TvMaterialTheme.colorScheme.inverseOnSurface,
+    selectedContainerColor = Color.Transparent,
+    selectedContentColor = TvMaterialTheme.colorScheme.onSurface,
+    focusedSelectedContainerColor = TvMaterialTheme.colorScheme.inverseSurface,
+    focusedSelectedContentColor = TvMaterialTheme.colorScheme.inverseOnSurface
 )
 
 @Composable
@@ -1641,6 +1972,63 @@ private fun tvIconButtonColors(): ButtonColors = IconButtonDefaults.colors(
     pressedContentColor = TvMaterialTheme.colorScheme.inverseOnSurface
 )
 
+// Explicit colors also bypass tv-material 1.1.0 ColorScheme.defaultRadioButtonColorsCached across theme switches.
+@Composable
+private fun tvRadioButtonColors(focused: Boolean) = RadioButtonDefaults.colors(
+    selectedColor = if (focused) TvMaterialTheme.colorScheme.inverseOnSurface else TvMaterialTheme.colorScheme.primary,
+    unselectedColor = if (focused) TvMaterialTheme.colorScheme.inverseOnSurface else TvMaterialTheme.colorScheme.onSurfaceVariant,
+    disabledSelectedColor = TvMaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+    disabledUnselectedColor = TvMaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+)
+
+// Explicit colors adapt Switch contrast to focused inverseSurface and bypass tv-material 1.1.0's stale cache.
+@Composable
+private fun tvSwitchColors(focused: Boolean): SwitchColors {
+    val scheme = TvMaterialTheme.colorScheme
+    val container = MaterialTheme.colorScheme.surfaceContainer
+    return if (focused) {
+        val trackSurface = scheme.inverseSurface
+        val fg = scheme.inverseOnSurface
+        SwitchDefaults.colors(
+            checkedThumbColor = trackSurface,
+            checkedTrackColor = scheme.inversePrimary,
+            checkedBorderColor = Color.Transparent,
+            checkedIconColor = scheme.inversePrimary,
+            uncheckedThumbColor = fg.copy(alpha = 0.72f).compositeOver(trackSurface),
+            uncheckedTrackColor = fg.copy(alpha = 0.12f).compositeOver(trackSurface),
+            uncheckedBorderColor = fg.copy(alpha = 0.6f).compositeOver(trackSurface),
+            uncheckedIconColor = trackSurface,
+            disabledCheckedThumbColor = fg.copy(alpha = 0.7f).compositeOver(trackSurface),
+            disabledCheckedTrackColor = fg.copy(alpha = 0.24f).compositeOver(trackSurface),
+            disabledCheckedBorderColor = Color.Transparent,
+            disabledCheckedIconColor = trackSurface,
+            disabledUncheckedThumbColor = fg.copy(alpha = 0.38f).compositeOver(trackSurface),
+            disabledUncheckedTrackColor = fg.copy(alpha = 0.12f).compositeOver(trackSurface),
+            disabledUncheckedBorderColor = fg.copy(alpha = 0.24f).compositeOver(trackSurface),
+            disabledUncheckedIconColor = trackSurface
+        )
+    } else {
+        SwitchDefaults.colors(
+            checkedThumbColor = scheme.onPrimary,
+            checkedTrackColor = scheme.primary,
+            checkedBorderColor = Color.Transparent,
+            checkedIconColor = scheme.onPrimaryContainer,
+            uncheckedThumbColor = scheme.border,
+            uncheckedTrackColor = scheme.surfaceVariant,
+            uncheckedBorderColor = scheme.border,
+            uncheckedIconColor = scheme.surfaceVariant,
+            disabledCheckedThumbColor = scheme.onSurface.copy(alpha = 0.72f).compositeOver(container),
+            disabledCheckedTrackColor = scheme.onSurface.copy(alpha = 0.22f).compositeOver(container),
+            disabledCheckedBorderColor = Color.Transparent,
+            disabledCheckedIconColor = container,
+            disabledUncheckedThumbColor = scheme.onSurface.copy(alpha = 0.38f).compositeOver(container),
+            disabledUncheckedTrackColor = scheme.surfaceVariant.copy(alpha = 0.12f).compositeOver(container),
+            disabledUncheckedBorderColor = scheme.onSurface.copy(alpha = 0.12f).compositeOver(container),
+            disabledUncheckedIconColor = scheme.surfaceVariant.copy(alpha = 0.38f).compositeOver(container)
+        )
+    }
+}
+
 @Composable
 private fun TvSwitchThumb(checked: Boolean) {
     Icon(
@@ -1648,6 +2036,26 @@ private fun TvSwitchThumb(checked: Boolean) {
         contentDescription = null,
         modifier = Modifier.size(SwitchDefaults.IconSize)
     )
+}
+
+// Expands child focus bring-into-view requests to the whole card so TV pivot scrolling never clips card tops.
+private class BringWholeCardIntoViewNode : Modifier.Node(), BringIntoViewModifierNode {
+    override suspend fun bringIntoView(
+        childCoordinates: LayoutCoordinates,
+        boundsProvider: () -> Rect?
+    ) {
+        bringIntoView(bounds = null)
+    }
+}
+
+private object BringWholeCardIntoViewElement : ModifierNodeElement<BringWholeCardIntoViewNode>() {
+    override fun create() = BringWholeCardIntoViewNode()
+    override fun update(node: BringWholeCardIntoViewNode) {}
+    override fun InspectorInfo.inspectableProperties() {
+        name = "bringWholeCardIntoView"
+    }
+    override fun hashCode(): Int = System.identityHashCode(this)
+    override fun equals(other: Any?): Boolean = other === this
 }
 
 private fun FocusRequester.tryFocus(): Boolean = runCatching { requestFocus() }.getOrDefault(false)
