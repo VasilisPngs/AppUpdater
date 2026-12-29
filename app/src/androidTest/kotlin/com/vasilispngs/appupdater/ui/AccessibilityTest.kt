@@ -96,7 +96,9 @@ class AccessibilityTest {
         compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
         checkLightAndDark("settings_ignored")
         compose.onNodeWithContentDescription(string(R.string.back)).performClick()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.theme)))
+        if (compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.theme)))
+        }
         compose.onNodeWithText(string(R.string.theme)).performClick()
         checkLightAndDark("settings_theme")
     }

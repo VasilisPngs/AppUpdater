@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
@@ -70,21 +71,20 @@ class AppUpdaterBehaviorTest {
             }
         }
 
-        val list = compose.onNode(hasScrollAction())
         compose.onNodeWithText(string(R.string.update_all)).performClick()
         assertEquals(1, playAllCount)
 
-        list.performScrollToNode(hasText("Firefox") or hasAnyDescendant(hasText("Firefox")))
+        scrollToIfScrollable(hasText("Firefox") or hasAnyDescendant(hasText("Firefox")))
         compose.onNode(hasContentDescription("Firefox") and hasText(string(R.string.source_play))).performClick()
         assertEquals(firefox.first.packageName, played)
 
         val chromeApkMirror = compose.activity.getString(R.string.update_app_source, "Chrome", string(R.string.source_apkmirror))
-        list.performScrollToNode(hasText("Chrome") or hasAnyDescendant(hasText("Chrome")))
+        scrollToIfScrollable(hasText("Chrome") or hasAnyDescendant(hasText("Chrome")))
         compose.onNodeWithContentDescription(chromeApkMirror).performClick()
         assertEquals(chrome.second.apkMirrorUrl, openedUrl)
 
         val ignoreSignal = compose.activity.getString(R.string.ignore_app, "Signal")
-        list.performScrollToNode(hasText("Signal") or hasAnyDescendant(hasText("Signal")))
+        scrollToIfScrollable(hasText("Signal") or hasAnyDescendant(hasText("Signal")))
         compose.onNodeWithContentDescription(ignoreSignal).performClick()
         assertEquals(signal.first.packageName to "Signal", ignored)
     }
@@ -119,18 +119,51 @@ class AppUpdaterBehaviorTest {
         compose.onNodeWithText(string(R.string.disabled_apps)).performClick()
         assertTrue(includeDisabled)
 
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.theme)))
+        scrollToIfScrollable(hasText(string(R.string.theme)))
         compose.onNodeWithText(string(R.string.theme)).performClick()
         compose.onNodeWithText(string(R.string.theme_dark)).performClick()
         compose.onNodeWithText(string(R.string.ok)).performClick()
         assertEquals(ThemeMode.Dark, theme)
 
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText(string(R.string.ignored_apps)))
+        scrollToIfScrollable(hasText(string(R.string.ignored_apps)))
         compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
         compose.onNodeWithContentDescription(
             compose.activity.getString(R.string.unignore_app, chrome.first.packageName)
         ).performClick()
         assertEquals(chrome.first.packageName, unignored)
+    }
+
+    @Test
+    fun emptyIgnoredAppsDisablesScrolling() {
+        compose.setContent {
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(),
+                    themeMode = ThemeMode.System,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = {},
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {}
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription(string(R.string.settings)).performClick()
+        scrollToIfScrollable(hasText(string(R.string.ignored_apps)))
+        compose.onNodeWithText(string(R.string.ignored_apps)).performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollAction()).assertDoesNotExist()
+    }
+
+    private fun scrollToIfScrollable(matcher: SemanticsMatcher) {
+        if (compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(hasScrollAction()).performScrollToNode(matcher)
+        }
     }
 
     @Test

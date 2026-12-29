@@ -98,6 +98,7 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
@@ -110,6 +111,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +121,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSerializable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -189,6 +192,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
+import kotlin.math.roundToInt
 import java.text.NumberFormat
 
 private val ContentMargin = 16.dp
@@ -525,14 +529,19 @@ internal fun AppUpdaterScreen(
     }
 
     val content: @Composable (Screen) -> Unit = { screen ->
-        val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
-            state = when (screen) {
-                Screen.Updates -> updatesBarState
-                Screen.Settings -> settingsBarState
-                Screen.Packages -> packagesBarState
-                Screen.IgnoredApps -> ignoredBarState
-            }
-        )
+        val listState = when (screen) {
+            Screen.Updates -> updatesListState
+            Screen.Settings -> settingsListState
+            Screen.Packages -> packagesListState
+            Screen.IgnoredApps -> ignoredListState
+        }
+        val barState = when (screen) {
+            Screen.Updates -> updatesBarState
+            Screen.Settings -> settingsBarState
+            Screen.Packages -> packagesBarState
+            Screen.IgnoredApps -> ignoredBarState
+        }
+        val (scrollBehavior, canScroll) = rememberCollapsibleScrollBehavior(listState, barState)
         val contentInsets = ScaffoldDefaults.contentWindowInsets.add(overscan.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
         var snackbarHeight by remember { mutableIntStateOf(0) }
         BoxWithConstraints {
@@ -648,12 +657,16 @@ internal fun AppUpdaterScreen(
                     end = padding.calculateEndPadding(layoutDirection) + sideMargin,
                     bottom = padding.calculateBottomPadding() + margin + with(density) { snackbarHeight.toDp() }
                 )
-                val emptyMinHeight = (maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
+                val emptyMinHeight = with(density) {
+                    val topPx = contentPadding.calculateTopPadding().roundToPx()
+                    val bottomPx = contentPadding.calculateBottomPadding().roundToPx()
+                    (constraints.maxHeight - topPx - bottomPx + barState.heightOffset.roundToInt()).coerceAtLeast(0).toDp()
+                }
                 when (screen) {
                     Screen.Updates -> UpdatesView(
                         listState = updatesListState,
                         barState = updatesBarState,
-                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        nestedScroll = scrollBehavior?.nestedScrollConnection,
                         focus = updatesFocus,
                         exitFocus = updatesTopBarFocus,
                         contentPadding = contentPadding,
@@ -676,7 +689,8 @@ internal fun AppUpdaterScreen(
                     Screen.Settings -> SettingsView(
                         listState = settingsListState,
                         barState = settingsBarState,
-                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        nestedScroll = scrollBehavior?.nestedScrollConnection,
+                        canScroll = canScroll,
                         focus = settingsFocus,
                         contentPadding = contentPadding,
                         themeMode = themeMode,
@@ -689,7 +703,8 @@ internal fun AppUpdaterScreen(
                     Screen.IgnoredApps -> IgnoredAppsView(
                         listState = ignoredListState,
                         barState = ignoredBarState,
-                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        nestedScroll = scrollBehavior?.nestedScrollConnection,
+                        canScroll = canScroll,
                         focus = ignoredFocus,
                         exitFocus = ignoredBackFocus,
                         contentPadding = contentPadding,
@@ -700,7 +715,8 @@ internal fun AppUpdaterScreen(
                     Screen.Packages -> PackagesView(
                         listState = packagesListState,
                         barState = packagesBarState,
-                        nestedScroll = scrollBehavior.nestedScrollConnection,
+                        nestedScroll = scrollBehavior?.nestedScrollConnection,
+                        canScroll = canScroll,
                         focus = packagesFocus,
                         contentPadding = contentPadding,
                         emptyMinHeight = emptyMinHeight,
@@ -745,7 +761,7 @@ internal fun AppUpdaterScreen(
 private fun UpdatesView(
     listState: LazyListState,
     barState: TopAppBarState,
-    nestedScroll: NestedScrollConnection,
+    nestedScroll: NestedScrollConnection?,
     focus: FocusRequester,
     exitFocus: FocusRequester,
     contentPadding: PaddingValues,
@@ -844,7 +860,7 @@ private fun UpdatesView(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(nestedScroll)
+                .then(if (nestedScroll != null) Modifier.nestedScroll(nestedScroll) else Modifier)
                 .focusRequester(focus)
                 .focusRestorer(),
             contentPadding = contentPadding,
@@ -1021,7 +1037,8 @@ private fun UpdatesView(
 private fun SettingsView(
     listState: LazyListState,
     barState: TopAppBarState,
-    nestedScroll: NestedScrollConnection,
+    nestedScroll: NestedScrollConnection?,
+    canScroll: Boolean,
     focus: FocusRequester,
     contentPadding: PaddingValues,
     themeMode: ThemeMode,
@@ -1041,9 +1058,10 @@ private fun SettingsView(
     }
     LazyColumn(
         state = listState,
+        userScrollEnabled = canScroll,
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(nestedScroll)
+            .then(if (nestedScroll != null) Modifier.nestedScroll(nestedScroll) else Modifier)
             .focusRequester(focus)
             .focusRestorer(),
         contentPadding = contentPadding,
@@ -1117,7 +1135,8 @@ private fun SettingsView(
 private fun IgnoredAppsView(
     listState: LazyListState,
     barState: TopAppBarState,
-    nestedScroll: NestedScrollConnection,
+    nestedScroll: NestedScrollConnection?,
+    canScroll: Boolean,
     focus: FocusRequester,
     exitFocus: FocusRequester,
     contentPadding: PaddingValues,
@@ -1167,11 +1186,12 @@ private fun IgnoredAppsView(
 
     LazyColumn(
         state = listState,
+        userScrollEnabled = canScroll,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(nestedScroll)
+            .then(if (nestedScroll != null) Modifier.nestedScroll(nestedScroll) else Modifier)
             .focusRequester(focus)
             .focusRestorer()
     ) {
@@ -1255,7 +1275,8 @@ private fun IgnoredAppsView(
 private fun PackagesView(
     listState: LazyListState,
     barState: TopAppBarState,
-    nestedScroll: NestedScrollConnection,
+    nestedScroll: NestedScrollConnection?,
+    canScroll: Boolean,
     focus: FocusRequester,
     contentPadding: PaddingValues,
     emptyMinHeight: Dp,
@@ -1290,11 +1311,12 @@ private fun PackagesView(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
+            userScrollEnabled = canScroll,
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(nestedScroll)
+                .then(if (nestedScroll != null) Modifier.nestedScroll(nestedScroll) else Modifier)
                 .focusRequester(focus)
                 .focusRestorer()
         ) {
@@ -1795,6 +1817,7 @@ private fun ThemeDialog(
 ) {
     val parentInput = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
     val colors = ListItemDefaults.colors(
         containerColor = Color.Transparent,
         selectedContainerColor = Color.Transparent,
@@ -1821,7 +1844,11 @@ private fun ThemeDialog(
         },
         title = { Text(text = stringResource(R.string.theme)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(scrollState, enabled = scrollState.canScrollForward || scrollState.canScrollBackward)
+                    .selectableGroup()
+            ) {
                 ThemeMode.entries.forEach { mode ->
                     val selected = mode == current
                     ListItem(
@@ -1847,6 +1874,45 @@ private fun dialogProperties() = DialogProperties(
     scrimAlpha = if (LocalWindowInfo.current.isCrossWindowBlurEnabled) BLURRED_SCRIM_ALPHA else ScrimDefaults.color.alpha
 )
 
+@Composable
+private fun rememberCollapsibleScrollBehavior(
+    listState: LazyListState,
+    barState: TopAppBarState
+): Pair<TopAppBarScrollBehavior?, Boolean> {
+    val canScrollState = remember(listState, barState) {
+        derivedStateOf {
+            listState.canScrollForward || listState.canScrollBackward || barState.heightOffset < 0f
+        }
+    }
+    LaunchedEffect(listState, barState) {
+        snapshotFlow {
+            if (barState.heightOffset >= 0f || listState.isScrollInProgress ||
+                listState.canScrollForward || listState.canScrollBackward
+            ) {
+                false
+            } else {
+                val info = listState.layoutInfo
+                val visible = info.visibleItemsInfo
+                val expandedViewport = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding + barState.heightOffset
+                val contentHeight = if (visible.isEmpty()) 0 else (visible.last().offset + visible.last().size) - visible.first().offset
+                visible.size == info.totalItemsCount && contentHeight <= expandedViewport
+            }
+        }.collect { fitsExpanded ->
+            if (fitsExpanded) {
+                barState.heightOffset = 0f
+                barState.contentOffset = 0f
+            }
+        }
+    }
+    val canScrollLambda = remember(canScrollState) { { canScrollState.value } }
+    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+        state = barState,
+        canScroll = canScrollLambda
+    )
+    val canScroll = canScrollState.value
+    return behavior.takeIf { canScroll } to canScroll
+}
+
 private class TopReveal(scope: CoroutineScope, listState: LazyListState, barState: TopAppBarState) {
     val modifier = Modifier.onFocusEvent { state ->
         if (state.hasFocus) scope.reveal(listState, barState)
@@ -1860,6 +1926,7 @@ private fun rememberTopReveal(listState: LazyListState, barState: TopAppBarState
 }
 
 private fun CoroutineScope.reveal(listState: LazyListState, barState: TopAppBarState) {
+    if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 && barState.heightOffset == 0f) return
     launch {
         listState.animateScrollToItem(0)
         barState.heightOffset = 0f
