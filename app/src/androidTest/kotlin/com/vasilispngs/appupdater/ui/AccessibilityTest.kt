@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.vasilispngs.appupdater.R
 import com.vasilispngs.appupdater.data.installer.PackageFile
@@ -146,12 +147,22 @@ class AccessibilityTest {
     }
 
     private fun checkLightAndDark(name: String) {
-        dark = false
+        setDark(false)
         compose.onRoot().tryPerformAccessibilityChecks()
         screenshot("${name}_light")
-        dark = true
+        setDark(true)
         compose.onRoot().tryPerformAccessibilityChecks()
         screenshot("${name}_dark")
+    }
+
+    private fun setDark(enabled: Boolean) {
+        dark = enabled
+        compose.runOnUiThread {
+            WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView).run {
+                isAppearanceLightStatusBars = !enabled
+                isAppearanceLightNavigationBars = !enabled
+            }
+        }
     }
 
     private fun screenshot(name: String) {

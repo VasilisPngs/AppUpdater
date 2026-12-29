@@ -75,6 +75,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
@@ -108,6 +109,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -199,6 +201,7 @@ private val ContentMargin = 16.dp
 private val CompactMargin = 16.dp
 private val WideMargin = 24.dp
 private val MaxListWidth = WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND.dp
+private val SnackbarMargin = 12.dp
 private val SmallSpacing = 8.dp
 private val HeaderSpacing = 20.dp
 private val VersionSpacing = 4.dp
@@ -639,7 +642,11 @@ internal fun AppUpdaterScreen(
                     )
                 },
                 snackbarHost = {
-                    Box(modifier = Modifier.onSizeChanged { snackbarHeight = it.height }) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = (sideMargin - SnackbarMargin).coerceAtLeast(0.dp))
+                            .onSizeChanged { snackbarHeight = it.height }
+                    ) {
                         if (screen == current) {
                             SnackbarHost(
                                 hostState = snackbarHostState,
@@ -978,7 +985,7 @@ private fun UpdatesView(
                         )
                     } else {
                         EmptyState(
-                            symbol = R.drawable.ic_warning,
+                            symbol = R.drawable.ic_warning_large,
                             title = stringResource(R.string.check_failed),
                             message = notice,
                             modifier = emptyModifier
@@ -1198,7 +1205,7 @@ private fun IgnoredAppsView(
         if (labeled.isEmpty()) {
             item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
                 EmptyState(
-                    symbol = R.drawable.ic_visibility_off,
+                    symbol = R.drawable.ic_visibility_off_large,
                     title = stringResource(R.string.no_ignored_apps),
                     message = stringResource(R.string.no_ignored_apps_note),
                     modifier = Modifier
@@ -1260,7 +1267,8 @@ private fun IgnoredAppsView(
                             icon = R.drawable.ic_close,
                             label = stringResource(R.string.unignore_app, label),
                             onClick = { onUnignore(packageName) },
-                            modifier = Modifier.focusRequester(actionFocus)
+                            modifier = Modifier.focusRequester(actionFocus),
+                            tooltipPosition = TooltipAnchorPosition.Above
                         )
                     }
                 ) {
@@ -1331,7 +1339,7 @@ private fun PackagesView(
             } else if (packages != null && packages.isEmpty()) {
                 item(key = EMPTY_KEY, contentType = EMPTY_KEY) {
                     EmptyState(
-                        symbol = R.drawable.ic_apk_install,
+                        symbol = R.drawable.ic_apk_install_large,
                         title = stringResource(R.string.no_packages),
                         message = stringResource(R.string.no_packages_note),
                         modifier = Modifier
@@ -1424,7 +1432,8 @@ private fun BarAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tooltip: String = label
+    tooltip: String = label,
+    tooltipPosition: TooltipAnchorPosition = TooltipAnchorPosition.Below
 ) {
     val button = @Composable {
         IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier, enabled = enabled) {
@@ -1435,7 +1444,7 @@ private fun BarAction(
         button()
     } else {
         TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(tooltipPosition),
             tooltip = { PlainTooltip { Text(text = tooltip) } },
             state = rememberTooltipState(),
             content = button
@@ -1534,67 +1543,25 @@ private fun UpdateItem(
         },
         supportingContent = {
             val bothSources = update.playUpdate != null && update.apkMirrorUrl != null
-            Column(verticalArrangement = Arrangement.spacedBy(SmallSpacing)) {
-                Column(verticalArrangement = Arrangement.spacedBy(VersionSpacing)) {
-                    val versionFormat = stringResource(R.string.version_number)
-                    Text(
-                        text = if (app.versionName.isEmpty()) {
-                            stringResource(R.string.version_current_code, app.versionCode)
-                        } else {
-                            stringResource(
-                                R.string.version_current,
-                                displayVersion(app.versionName, versionFormat),
-                                app.versionCode
-                            )
-                        }
-                    )
-                    val playUpdate = update.playUpdate
-                    if (playUpdate != null && update.apkMirrorUrl != null) {
-                        Text(
-                            text = stringResource(
-                                R.string.version_source,
-                                stringResource(R.string.source_play),
-                                displayVersion(playUpdate.name, versionFormat),
-                                playUpdate.code
-                            )
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.version_source,
-                                stringResource(R.string.source_apkmirror),
-                                displayVersion(update.newVersionName, versionFormat),
-                                update.newVersionCode
-                            )
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(
-                                R.string.version_latest,
-                                displayVersion(update.newVersionName, versionFormat),
-                                update.newVersionCode
-                            )
-                        )
-                    }
-                }
+            Column(
+                modifier = Modifier.padding(top = SmallSpacing),
+                verticalArrangement = Arrangement.spacedBy(SmallSpacing)
+            ) {
                 CapturedAnimatedVisibility(
                     visible = install != null,
                     enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.fastSpatialSpec()),
                     exit = fadeOut(motion.defaultEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec())
                 ) {
                     val progress = install?.progress
-                    if (progress == null) {
-                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    } else {
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = progress,
-                            animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
-                            label = "progress"
-                        )
-                        LinearWavyProgressIndicator(
-                            progress = { animatedProgress },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = progress ?: 0f,
+                        animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
+                        label = "progress"
+                    )
+                    LinearWavyProgressIndicator(
+                        progress = { if (progress == null) Float.NaN else animatedProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 val playInteraction = remember { MutableInteractionSource() }
                 val apkMirrorInteraction = remember { MutableInteractionSource() }
@@ -1716,21 +1683,72 @@ private fun UpdateItem(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
-            Text(
-                text = update.appName,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            BarAction(
-                icon = R.drawable.ic_visibility_off,
-                label = stringResource(R.string.ignore_app, update.appName),
-                tooltip = stringResource(R.string.ignore),
-                enabled = install == null,
-                onClick = { onIgnore(packageName, update.appName) }
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(VersionSpacing)
+            ) {
+                Text(
+                    text = update.appName,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                    LocalTextStyle provides MaterialTheme.typography.bodyMedium
+                ) {
+                    val versionFormat = stringResource(R.string.version_number)
+                    Text(
+                        text = if (app.versionName.isEmpty()) {
+                            stringResource(R.string.version_current_code, app.versionCode)
+                        } else {
+                            stringResource(
+                                R.string.version_current,
+                                displayVersion(app.versionName, versionFormat),
+                                app.versionCode
+                            )
+                        }
+                    )
+                    val playUpdate = update.playUpdate
+                    if (playUpdate != null && update.apkMirrorUrl != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.version_source,
+                                stringResource(R.string.source_play),
+                                displayVersion(playUpdate.name, versionFormat),
+                                playUpdate.code
+                            )
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.version_source,
+                                stringResource(R.string.source_apkmirror),
+                                displayVersion(update.newVersionName, versionFormat),
+                                update.newVersionCode
+                            )
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(
+                                R.string.version_latest,
+                                displayVersion(update.newVersionName, versionFormat),
+                                update.newVersionCode
+                            )
+                        )
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                BarAction(
+                    icon = R.drawable.ic_visibility_off,
+                    label = stringResource(R.string.ignore_app, update.appName),
+                    tooltip = stringResource(R.string.ignore),
+                    tooltipPosition = TooltipAnchorPosition.Above,
+                    enabled = install == null,
+                    onClick = { onIgnore(packageName, update.appName) }
+                )
+            }
         }
     }
 }
