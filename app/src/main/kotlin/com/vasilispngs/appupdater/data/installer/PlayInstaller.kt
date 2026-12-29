@@ -8,7 +8,6 @@ import com.aurora.gplayapi.model.AppFile
 import com.aurora.gplayapi.model.Delivery
 import com.aurora.gplayapi.model.PatchFormat
 import com.vasilispngs.appupdater.data.api.SharedHttpClient
-import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.FailureException
 import com.vasilispngs.appupdater.data.play.PlayCatalog
@@ -162,7 +161,7 @@ class PlayInstaller(
         val response = fetch(url, activeCalls, cancelled, cookie)
         if (!response.isSuccessful) {
             response.close()
-            throw FailureException(Failure.PlayUnavailable, code = ErrorCode.Http(response.code))
+            throw FailureException(Failure.PlayUnavailable)
         }
         return response.body.byteStream()
     }

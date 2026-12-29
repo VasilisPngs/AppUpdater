@@ -1,9 +1,7 @@
 package com.vasilispngs.appupdater.data.installer
 
 import android.content.Context
-import com.vasilispngs.appupdater.data.HttpStatusException
 import com.vasilispngs.appupdater.data.api.SharedHttpClient
-import com.vasilispngs.appupdater.data.errorCode
 import com.vasilispngs.appupdater.data.model.SelfUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -89,7 +87,7 @@ class SelfUpdater(
     fun update() {
         synchronized(lock) {
             if (release == null) return
-            if (state.value != SelfUpdate.Available && state.value !is SelfUpdate.Failed) return
+            if (state.value != SelfUpdate.Available && state.value != SelfUpdate.Failed) return
             val checking = work
             state.value = SelfUpdate.Downloading
             work = scope.launch {
@@ -135,7 +133,7 @@ class SelfUpdater(
                 }
                 else -> {
                     rateLimitUntil(response)?.let { nextCheckAt = it }
-                    throw HttpStatusException(response.code)
+                    throw IOException("HTTP ${response.code}")
                 }
             }
         }
@@ -156,14 +154,14 @@ class SelfUpdater(
         } catch (exception: CancellationException) {
             apk.delete()
             throw exception
-        } catch (exception: IOException) {
+        } catch (_: IOException) {
             apk.delete()
-            state.value = SelfUpdate.Failed(exception.errorCode())
+            state.value = SelfUpdate.Failed
             return false
         }
         if (!downloaded) {
             apk.delete()
-            state.value = SelfUpdate.Failed(null)
+            state.value = SelfUpdate.Failed
         }
         return downloaded
     }
@@ -185,7 +183,7 @@ class SelfUpdater(
         }
         if (failure != null) {
             marker.delete()
-            state.value = SelfUpdate.Failed(failure.errorCode())
+            state.value = SelfUpdate.Failed
         }
         apk.delete()
     }
@@ -210,7 +208,7 @@ class SelfUpdater(
         if (!isHttpsUrl(url)) throw IOException("Insecure download URL")
         val request = Request.Builder().url(url).build()
         return executeCancellable(request) { response ->
-            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             read(response)
         }
     }

@@ -12,7 +12,6 @@ import android.os.PersistableBundle
 import android.os.SystemClock
 import com.vasilispngs.appupdater.AppUpdaterApplication
 import com.vasilispngs.appupdater.R
-import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.InstallEvent
 import com.vasilispngs.appupdater.data.model.PlayUpdate
@@ -95,7 +94,7 @@ class PlayUpdateService : JobService() {
         if (params.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP &&
             params.stopReason != JobParameters.STOP_REASON_USER
         ) {
-            val event = InstallEvent.Failed(Failure.NotInstalled, ErrorCode.Named("STOP_REASON_${params.stopReason}"))
+            val event = InstallEvent.Failed(Failure.NotInstalled)
             installs.report(event)
             getSystemService(NotificationManager::class.java).notify(update.packageName, RESULT_ID, result(update, event))
         }

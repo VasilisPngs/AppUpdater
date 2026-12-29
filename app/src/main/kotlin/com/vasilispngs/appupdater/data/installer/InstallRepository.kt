@@ -3,9 +3,7 @@ package com.vasilispngs.appupdater.data.installer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import com.vasilispngs.appupdater.data.errorCode
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
-import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.InstallEvent
 import com.vasilispngs.appupdater.data.model.InstallState
@@ -92,7 +90,7 @@ class InstallRepository(
         val request = PlayUpdate(packageName, update.appName, target.name, target.code, target.code == update.newVersionCode)
         if (!PlayUpdateService.schedule(context, request)) {
             clearPlayState(packageName, token)
-            report(InstallEvent.Failed(Failure.NotInstalled, ErrorCode.Named(SCHEDULE_FAILURE)))
+            report(InstallEvent.Failed(Failure.NotInstalled))
         }
     }
 
@@ -162,7 +160,7 @@ class InstallRepository(
                     onSuccess = {
                         if (update.latest) InstallEvent.Finished(update.appName) else InstallEvent.FinishedFromPlay(update.appName, update.versionName)
                     },
-                    onFailure = { InstallEvent.Failed(it.playUpdateFailure(), it.errorCode()) }
+                    onFailure = { InstallEvent.Failed(it.playUpdateFailure()) }
                 )
             }
         } catch (exception: CancellationException) {
@@ -190,8 +188,4 @@ class InstallRepository(
     fun confirmationShown(intent: Intent) = packageInstaller.confirmationShown(intent)
 
     fun confirmationFailed(intent: Intent) = packageInstaller.confirmationFailed(intent)
-
-    private companion object {
-        const val SCHEDULE_FAILURE = "JobScheduler.RESULT_FAILURE"
-    }
 }

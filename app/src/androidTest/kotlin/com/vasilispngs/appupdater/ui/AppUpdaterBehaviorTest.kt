@@ -31,6 +31,7 @@ import com.vasilispngs.appupdater.data.model.InstalledApp
 import com.vasilispngs.appupdater.data.model.PlayVersion
 import com.vasilispngs.appupdater.data.model.SelfUpdate
 import com.vasilispngs.appupdater.data.model.ThemeMode
+import com.vasilispngs.appupdater.data.repository.ScanProblem
 import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -233,15 +234,52 @@ class AppUpdaterBehaviorTest {
         compose.onNode(isFocused()).assertIsDisplayed()
     }
 
+    @Test
+    fun offlineErrorAndAllFilesAccessCopyAdaptToDevice() {
+        var onAllFiles by mutableStateOf<(() -> Unit)?>(value = {})
+
+        compose.setContent {
+            AppUpdaterTheme(darkTheme = true) {
+                AppUpdaterScreen(
+                    uiState = loaded(problems = listOf(ScanProblem.Offline)),
+                    themeMode = ThemeMode.System,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onRefresh = {},
+                    onPickBundle = null,
+                    onApkMirror = {},
+                    onPlay = {},
+                    onIncludeDisabledAppsChange = {},
+                    onThemeChange = {},
+                    selfUpdate = SelfUpdate.Idle,
+                    onUpdateApp = {},
+                    allFiles = false,
+                    onAllFiles = onAllFiles
+                )
+            }
+        }
+
+        compose.onNodeWithText(string(R.string.check_failed)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.check_offline)).assertIsDisplayed()
+
+        compose.onNodeWithContentDescription(string(R.string.install_bundle)).performClick()
+        compose.onNodeWithText(string(R.string.all_files_access_description)).assertIsDisplayed()
+
+        onAllFiles = null
+        compose.waitForIdle()
+        compose.onNodeWithText("adb shell", substring = true).assertIsDisplayed()
+    }
+
     private fun string(@StringRes id: Int): String = compose.activity.getString(id)
 
     private fun loaded(
         vararg entries: Pair<InstalledApp, AppUpdateInfo>,
+        problems: List<ScanProblem> = emptyList(),
         ignoredPackages: Set<String> = emptySet(),
         includeDisabledApps: Boolean = false
     ) = AppUpdaterUiState(
         scanning = false,
         loaded = true,
+        problems = problems,
         includeDisabledApps = includeDisabledApps,
         installedApps = entries.map { it.first },
         updates = entries.map { it.second }.filterNot { it.packageName in ignoredPackages },

@@ -11,11 +11,10 @@ import android.os.Build
 import com.aurora.gplayapi.model.App
 import com.vasilispngs.appupdater.data.api.ApkMirrorClient
 import com.vasilispngs.appupdater.data.api.ApkMirrorQuery
+import com.vasilispngs.appupdater.data.api.HttpStatusException
 import com.vasilispngs.appupdater.data.appLabel
-import com.vasilispngs.appupdater.data.errorCode
 import com.vasilispngs.appupdater.data.model.ApkMirrorApp
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
-import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.InstalledApp
 import com.vasilispngs.appupdater.data.model.NEWEST_FIRST
@@ -36,6 +35,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -50,12 +50,11 @@ sealed interface ScanStatus {
 }
 
 sealed interface ScanProblem {
-    val code: ErrorCode?
-
-    data class ApkMirror(override val code: ErrorCode?) : ScanProblem
-    data class ApkMirrorPartial(override val code: ErrorCode?) : ScanProblem
-    data class Play(val failure: Failure, override val code: ErrorCode?) : ScanProblem
-    data class PlayUnchecked(val apps: List<String>, override val code: ErrorCode?) : ScanProblem
+    data object Offline : ScanProblem
+    data object ApkMirror : ScanProblem
+    data object ApkMirrorPartial : ScanProblem
+    data class Play(val failure: Failure) : ScanProblem
+    data class PlayUnchecked(val apps: List<String>) : ScanProblem
 }
 
 class AppUpdateRepository(
@@ -146,15 +145,21 @@ class AppUpdateRepository(
 
         val problems = buildList {
             val mirrorFailures = mirrorResults.mapNotNull(Result<List<ApkMirrorApp>>::exceptionOrNull)
-            val mirrorCode = mirrorFailures.firstOrNull()?.errorCode()
-            when {
-                mirrorFailures.size == batches.size -> add(ScanProblem.ApkMirror(mirrorCode))
-                mirrorFailures.isNotEmpty() -> add(ScanProblem.ApkMirrorPartial(mirrorCode))
+            val playFailure = playResult.exceptionOrNull()?.playLookupFailure()
+            val allMirrorFailed = mirrorFailures.size == batches.size
+            val mirrorUnreachable = allMirrorFailed && mirrorFailures.all { it is IOException && it !is HttpStatusException }
+            if (mirrorUnreachable && playFailure == Failure.PlayUnreachable) {
+                add(ScanProblem.Offline)
+            } else {
+                when {
+                    allMirrorFailed -> add(ScanProblem.ApkMirror)
+                    mirrorFailures.isNotEmpty() -> add(ScanProblem.ApkMirrorPartial)
+                }
+                playFailure?.let { add(ScanProblem.Play(it)) }
             }
-            playResult.exceptionOrNull()?.let { add(ScanProblem.Play(it.playLookupFailure(), it.errorCode())) }
             if (delivery.unchecked.isNotEmpty()) {
-                val appLabels = delivery.unchecked.keys.map(packageManager::appLabel).sortedWith(String.CASE_INSENSITIVE_ORDER)
-                add(ScanProblem.PlayUnchecked(appLabels, delivery.unchecked.values.first().errorCode()))
+                val appLabels = delivery.unchecked.map(packageManager::appLabel).sortedWith(String.CASE_INSENSITIVE_ORDER)
+                add(ScanProblem.PlayUnchecked(appLabels))
             }
         }
 
@@ -236,7 +241,7 @@ class AppUpdateRepository(
                         update
                     }
                 },
-                unchecked = checks.mapNotNull { (update, delivered) -> delivered?.exceptionOrNull()?.let { update.packageName to it } }.toMap()
+                unchecked = checks.mapNotNull { (update, delivered) -> if (delivered?.isFailure == true) update.packageName else null }
             )
         }
 
@@ -331,7 +336,7 @@ class AppUpdateRepository(
         const val PLAY_CONFIRMATIONS = 4
     }
 
-    private class PlayDelivery(val updates: List<AppUpdateInfo>, val unchecked: Map<String, Throwable>)
+    private class PlayDelivery(val updates: List<AppUpdateInfo>, val unchecked: List<String>)
 }
 
 private val TRAILING_ABBREV_DOT = Regex("(\\p{L})\\.(?=\\s|,)")

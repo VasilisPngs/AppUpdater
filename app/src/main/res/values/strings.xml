@@ -19,14 +19,13 @@
     <string name="ignored_apps">Ignored apps</string>
     <string name="ignored_apps_none">None</string>
     <string name="no_ignored_apps">No ignored apps</string>
-    <string name="no_ignored_apps_note">Apps you ignore from Updates appear here</string>
     <string name="unignore_app">Stop ignoring %1$s</string>
     <string name="appearance">Appearance</string>
     <string name="theme">Theme</string>
     <string name="theme_system">System default</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
-    <string name="install_bundle">Install APK bundle</string>
+    <string name="install_bundle">Install APK</string>
     <string name="self_update_available">AppUpdater update available</string>
     <string name="self_update_action">Update</string>
     <string name="self_update_downloading">Downloading update…</string>
@@ -40,18 +39,19 @@
     <string name="version_source">%1$s: %2$s (%3$d)</string>
     <string name="version_number">v%1$s</string>
     <string name="all_up_to_date">All apps are up to date</string>
-    <string name="all_up_to_date_note">New versions of your apps appear here</string>
     <string name="check_failed">Couldn\'t check for updates</string>
+    <string name="check_offline">Check your internet connection</string>
     <string name="try_again">Try again</string>
     <string name="no_browser">No app can open links</string>
     <string name="back">Back</string>
     <string name="downloads">Downloads</string>
     <string name="internal_storage">Internal storage</string>
     <string name="all_files_access">All files access</string>
-    <string name="all_files_access_description">Needed to find APK bundles in Downloads and USB storage. From a computer: %1$s</string>
+    <string name="all_files_access_description">Allow access to find APK files on your device</string>
+    <string name="all_files_access_description_adb">Needed to find APK files on your device. From a computer: %1$s</string>
     <string name="all_files_access_command" translatable="false">adb shell appops set --uid %1$s MANAGE_EXTERNAL_STORAGE allow</string>
-    <string name="no_packages">No APK bundles found</string>
-    <string name="no_packages_note">APK, APKM, APKS, and XAPK files in Downloads or USB storage appear here</string>
+    <string name="no_packages">No APK files found</string>
+    <string name="no_packages_note">Add APK or bundle files to Downloads, Downloader, internal storage, or USB storage</string>
     <string name="package_meta" translatable="false">%1$s • %2$s</string>
     <string name="app_installed">%1$s was installed</string>
     <string name="update_installed">%1$s was updated</string>
@@ -61,20 +61,17 @@
     <string name="install_failed">App not installed</string>
     <string name="install_failed_blocked">This app was blocked from being installed</string>
     <string name="install_failed_conflict">This app conflicts with an app already on your device</string>
-    <string name="install_failed_incompatible">This app is not compatible with your device</string>
-    <string name="install_failed_invalid">There\'s a problem with this app\'s installation file</string>
-    <string name="install_failed_storage">To install this app, free up some space and try again</string>
-    <string name="install_failed_file">There\'s a problem with the app file</string>
-    <string name="install_failed_library">This app needs the shared library %1$s. Install it first.</string>
+    <string name="install_failed_incompatible">This app isn\'t compatible with your device</string>
+    <string name="install_failed_invalid">This installation file isn\'t valid</string>
+    <string name="install_failed_storage">Free up space to install this app</string>
+    <string name="install_failed_file">Couldn\'t read the app file</string>
+    <string name="install_failed_library">This app requires %1$s. Install it first.</string>
     <string name="play_not_offered">Google Play doesn\'t offer this version</string>
-    <string name="play_unavailable">Google Play isn\'t available right now. Try again later.</string>
-    <string name="play_unreachable">Couldn\'t connect to Google Play. Check your internet connection and try again.</string>
+    <string name="play_unavailable">Google Play isn\'t available right now</string>
+    <string name="play_unreachable">Couldn\'t connect to Google Play</string>
     <string name="play_unverified">Couldn\'t verify the download from Google Play</string>
     <string name="apkmirror_failed">Couldn\'t check APKMirror</string>
     <string name="apkmirror_partial">Some apps weren\'t checked on APKMirror</string>
-    <string name="error_with_code">%1$s (%2$s)</string>
-    <string name="error_code_http" translatable="false">HTTP %1$d</string>
-    <string name="error_code_play" translatable="false">Google Play %1$d</string>
     <plurals name="play_updates_available">
         <item quantity="one">%1$d update on Google Play</item>
         <item quantity="other">%1$d updates on Google Play</item>

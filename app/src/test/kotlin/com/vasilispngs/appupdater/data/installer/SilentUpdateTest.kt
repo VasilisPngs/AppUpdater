@@ -4,7 +4,7 @@ import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.os.Looper
-import com.vasilispngs.appupdater.data.model.ErrorCode
+import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.FailureException
 import com.vasilispngs.appupdater.data.model.SelfUpdate
 import kotlinx.coroutines.async
@@ -70,7 +70,7 @@ class SilentUpdateTest {
 
         val failure = install().exceptionOrNull() as FailureException
 
-        assertEquals(ErrorCode.Named("INSTALL_FAILED_ABORTED"), failure.code)
+        assertEquals(Failure.NotInstalled, failure.failure)
         assertEquals(listOf(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED), Installer.requested)
     }
 

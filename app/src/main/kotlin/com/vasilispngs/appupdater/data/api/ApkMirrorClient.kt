@@ -1,6 +1,5 @@
 package com.vasilispngs.appupdater.data.api
 
-import com.vasilispngs.appupdater.data.HttpStatusException
 import com.vasilispngs.appupdater.data.model.ApkMirrorApk
 import com.vasilispngs.appupdater.data.model.ApkMirrorApp
 import kotlinx.coroutines.CancellationException
@@ -11,7 +10,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Locale
+
+internal class HttpStatusException(val status: Int) : IOException("HTTP $status")
 
 data class ApkMirrorQuery(
     val packageName: String,

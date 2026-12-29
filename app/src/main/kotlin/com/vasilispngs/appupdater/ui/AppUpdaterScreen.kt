@@ -177,7 +177,6 @@ import com.vasilispngs.appupdater.data.installer.PackageFile
 import com.vasilispngs.appupdater.data.installer.allFilesSettings
 import com.vasilispngs.appupdater.data.installer.hasSystemFilePicker
 import com.vasilispngs.appupdater.data.model.AppUpdateInfo
-import com.vasilispngs.appupdater.data.model.ErrorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.InstallEvent
 import com.vasilispngs.appupdater.data.model.InstallState
@@ -470,8 +469,8 @@ internal fun AppUpdaterScreen(
                 message = resources.getString(R.string.self_update_installing),
                 duration = SnackbarDuration.Indefinite
             )
-            is SelfUpdate.Failed -> snackbarHostState.showSnackbar(
-                message = resources.getString(R.string.self_update_failed).withCode(selfUpdate.code, resources),
+            SelfUpdate.Failed -> snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.self_update_failed),
                 actionLabel = resources.getString(R.string.try_again),
                 duration = SnackbarDuration.Indefinite
             )
@@ -980,7 +979,6 @@ private fun UpdatesView(
                         EmptyState(
                             symbol = R.drawable.ic_up_to_date,
                             title = stringResource(R.string.all_up_to_date),
-                            message = stringResource(R.string.all_up_to_date_note),
                             modifier = emptyModifier
                         )
                     } else {
@@ -1207,7 +1205,6 @@ private fun IgnoredAppsView(
                 EmptyState(
                     symbol = R.drawable.ic_visibility_off_large,
                     title = stringResource(R.string.no_ignored_apps),
-                    message = stringResource(R.string.no_ignored_apps_note),
                     modifier = Modifier
                         .heightIn(min = emptyMinHeight)
                         .animateItem(fade, placement, fade)
@@ -1390,10 +1387,14 @@ private fun AllFilesItem(onClick: (() -> Unit)?, modifier: Modifier = Modifier) 
     }
     val supporting = @Composable {
         Text(
-            text = stringResource(
-                R.string.all_files_access_description,
-                stringResource(R.string.all_files_access_command, LocalContext.current.packageName)
-            )
+            text = if (onClick != null) {
+                stringResource(R.string.all_files_access_description)
+            } else {
+                stringResource(
+                    R.string.all_files_access_description_adb,
+                    stringResource(R.string.all_files_access_command, LocalContext.current.packageName)
+                )
+            }
         )
     }
     val headline = @Composable { Text(text = stringResource(R.string.all_files_access)) }
@@ -1785,8 +1786,8 @@ private fun SourceButton(
 private fun EmptyState(
     @DrawableRes symbol: Int,
     title: String,
-    message: String,
     modifier: Modifier = Modifier,
+    message: String? = null,
     action: (@Composable () -> Unit)? = null
 ) {
     Column(
@@ -1808,12 +1809,14 @@ private fun EmptyState(
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
         )
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
+        if (message != null) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
         if (action != null) Box(modifier = Modifier.padding(top = SmallSpacing)) { action() }
     }
 }
@@ -1966,7 +1969,7 @@ internal fun InstallEvent.text(resources: Resources): String = when (this) {
         appName,
         displayVersion(versionName, resources.getString(R.string.version_number))
     )
-    is InstallEvent.Failed -> failure.text(resources).withCode(code, resources)
+    is InstallEvent.Failed -> failure.text(resources)
 }
 
 internal fun InstallEvent.FinishedFromPlay.latestOnPlay(resources: Resources): String =
@@ -1988,19 +1991,11 @@ private fun Failure.text(resources: Resources): String = when (this) {
 }
 
 private fun ScanProblem.text(resources: Resources): String = when (this) {
-    is ScanProblem.ApkMirror -> resources.getString(R.string.apkmirror_failed)
-    is ScanProblem.ApkMirrorPartial -> resources.getString(R.string.apkmirror_partial)
+    ScanProblem.Offline -> resources.getString(R.string.check_offline)
+    ScanProblem.ApkMirror -> resources.getString(R.string.apkmirror_failed)
+    ScanProblem.ApkMirrorPartial -> resources.getString(R.string.apkmirror_partial)
     is ScanProblem.Play -> failure.text(resources)
     is ScanProblem.PlayUnchecked -> resources.getQuantityString(R.plurals.play_unchecked, apps.size, apps.joinToString())
-}.withCode(code, resources)
-
-private fun String.withCode(code: ErrorCode?, resources: Resources): String =
-    code?.let { resources.getString(R.string.error_with_code, this, it.text(resources)) } ?: this
-
-private fun ErrorCode.text(resources: Resources): String = when (this) {
-    is ErrorCode.Http -> resources.getString(R.string.error_code_http, status)
-    is ErrorCode.Play -> resources.getString(R.string.error_code_play, status)
-    is ErrorCode.Named -> name
 }
 
 private fun displayVersion(name: String, numberFormat: String): String {

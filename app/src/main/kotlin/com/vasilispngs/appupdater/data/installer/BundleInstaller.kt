@@ -16,7 +16,6 @@ import android.system.OsConstants
 import android.util.DisplayMetrics
 import androidx.core.net.toFile
 import com.vasilispngs.appupdater.data.appLabel
-import com.vasilispngs.appupdater.data.errorCode
 import com.vasilispngs.appupdater.data.model.Failure
 import com.vasilispngs.appupdater.data.model.FailureException
 import com.vasilispngs.appupdater.data.model.InstallState
@@ -66,11 +65,11 @@ class BundleInstaller(
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: FailureException) {
-                onState(InstallState.Error(label, exception.failure, exception.errorCode()))
+                onState(InstallState.Error(label, exception.failure))
             } catch (exception: IOException) {
-                onState(InstallState.Error(label, exception.bundleFailure(), exception.errorCode()))
-            } catch (exception: Exception) {
-                onState(InstallState.Error(label, Failure.NotInstalled, exception.errorCode()))
+                onState(InstallState.Error(label, exception.bundleFailure()))
+            } catch (_: Exception) {
+                onState(InstallState.Error(label, Failure.NotInstalled))
             } finally {
                 temporary?.delete()
             }
