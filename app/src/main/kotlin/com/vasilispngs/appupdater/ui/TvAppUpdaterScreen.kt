@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package com.vasilispngs.appupdater.ui
 
@@ -9,14 +9,21 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.CapturedAnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +37,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +59,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -156,9 +165,10 @@ private val TvRefreshIndicatorSize = 24.dp
 private val TvDialogMinWidth = 320.dp
 private val TvDialogMaxWidth = 440.dp
 private val TvDialogPadding = 24.dp
-private val TvCardScale = ListItemDefaults.scale(focusedScale = 1.02f)
+private val TvCardScale = ListItemDefaults.scale(focusedScale = 1.025f)
 private val TvButtonScale = ButtonDefaults.scale(focusedScale = 1.05f)
 private val TvOutlinedButtonScale = OutlinedButtonDefaults.scale(focusedScale = 1.05f)
+private val TvIconButtonScale = IconButtonDefaults.scale(focusedScale = 1.05f)
 
 private enum class TvTopTab(@StringRes val labelRes: Int, val screen: Screen) {
     Updates(R.string.updates, Screen.Updates),
@@ -213,7 +223,9 @@ internal fun TvAppUpdaterScreen(
         Screen.Settings, Screen.IgnoredApps -> TvTopTab.Settings
     }
     val resources = LocalResources.current
-    val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val motion = MaterialTheme.motionScheme
+    val fade = motion.defaultEffectsSpec<Float>()
+    val spatial = motion.defaultSpatialSpec<IntOffset>()
     val density = LocalDensity.current
     val updatesRefreshFocus = remember { FocusRequester() }
     val packagesRefreshFocus = remember { FocusRequester() }
@@ -255,19 +267,21 @@ internal fun TvAppUpdaterScreen(
                     .padding(horizontal = horizontalOverscan, vertical = TvOverscanVertical)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    TvTopBar(
-                        activeTab = activeTab,
-                        showBrand = wide,
-                        onFocusTab = { tab ->
-                            if (tab != activeTab) onSelectTab(tab.screen)
-                        },
-                        onClickTab = { tab ->
-                            onSelectTab(tab.screen)
-                            focusContent = true
-                        }
-                    )
+                    if (current !is Screen.IgnoredApps) {
+                        TvTopBar(
+                            activeTab = activeTab,
+                            showBrand = wide,
+                            onFocusTab = { tab ->
+                                if (tab != activeTab) onSelectTab(tab.screen)
+                            },
+                            onClickTab = { tab ->
+                                onSelectTab(tab.screen)
+                                focusContent = true
+                            }
+                        )
 
-                    Spacer(modifier = Modifier.size(TvSectionSpacing))
+                        Spacer(modifier = Modifier.height(TvSectionSpacing))
+                    }
 
                     val paneContent: @Composable (Screen) -> Unit = { screen ->
                         when (screen) {
@@ -346,6 +360,7 @@ internal fun TvAppUpdaterScreen(
                                 snackbarAction = snackbarAction,
                                 focusContent = focusContent,
                                 onFocusConsumed = { focusContent = false },
+                                showBrand = wide,
                                 bottomPadding = bottomPadding,
                                 ignoredApps = ignoredApps,
                                 onBack = {
@@ -357,19 +372,25 @@ internal fun TvAppUpdaterScreen(
                         }
                     }
 
-                    NavDisplay(
-                        backStack = backStack,
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                        onBack = {
-                            onBack()
-                            focusContent = true
-                        },
-                        transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
-                        popTransitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
-                        predictivePopTransitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }
-                    ) { screen -> NavEntry(screen, content = paneContent) }
+                            .fillMaxWidth()
+                    ) {
+                        TvPivotScroll {
+                            NavDisplay(
+                                backStack = backStack,
+                                modifier = Modifier.fillMaxSize(),
+                                onBack = {
+                                    onBack()
+                                    focusContent = true
+                                },
+                                transitionSpec = { tvTabTransition(initialState.key, targetState.key, spatial, fade) },
+                                popTransitionSpec = { tvTabTransition(initialState.key, targetState.key, spatial, fade) },
+                                predictivePopTransitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }
+                            ) { screen -> NavEntry(screen, content = paneContent) }
+                        }
+                    }
                 }
 
                 Box(
@@ -386,6 +407,47 @@ internal fun TvAppUpdaterScreen(
             }
         }
     }
+}
+
+private fun tvTabIndex(sceneKey: Any): Int? =
+    TvTopTab.entries.indexOfFirst { it.screen.toString() == sceneKey }.takeIf { it >= 0 }
+
+private fun tvTabTransition(
+    fromKey: Any,
+    toKey: Any,
+    spatial: FiniteAnimationSpec<IntOffset>,
+    fade: FiniteAnimationSpec<Float>
+): ContentTransform {
+    val from = tvTabIndex(fromKey)
+    val to = tvTabIndex(toKey)
+    if (from != null && to != null && from != to) {
+        val direction = if (to > from) 1 else -1
+        return (slideInHorizontally(spatial) { it / 12 * direction } + fadeIn(fade)) togetherWith
+            (slideOutHorizontally(spatial) { -it / 12 * direction } + fadeOut(fade))
+    }
+    return fadeIn(fade) togetherWith fadeOut(fade)
+}
+
+@Composable
+private fun TvPivotScroll(
+    parentFraction: Float = 0.35f,
+    childFraction: Float = 0.5f,
+    content: @Composable () -> Unit
+) {
+    val spec = remember(parentFraction, childFraction) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val initialTarget = (parentFraction * containerSize - childFraction * size).coerceAtLeast(0f)
+                val target = if (size <= containerSize && (containerSize - initialTarget) < size) {
+                    containerSize - size
+                } else {
+                    initialTarget
+                }
+                return offset - target
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
 @Composable
@@ -438,19 +500,26 @@ private fun TvTopBar(
 
         if (showBrand) {
             Spacer(modifier = Modifier.weight(1f))
-            Icon(
-                painter = painterResource(R.drawable.ic_updates),
-                contentDescription = null,
-                tint = TvMaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(TvBrandIconSize)
-            )
-            Spacer(modifier = Modifier.width(SmallSpacing))
-            Text(
-                text = stringResource(R.string.app_name),
-                style = TvMaterialTheme.typography.titleMedium,
-                color = TvMaterialTheme.colorScheme.onSurfaceVariant
-            )
+            TvBrandBadge()
         }
+    }
+}
+
+@Composable
+private fun TvBrandBadge() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            painter = painterResource(R.drawable.ic_updates),
+            contentDescription = null,
+            tint = TvMaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(TvBrandIconSize)
+        )
+        Spacer(modifier = Modifier.width(SmallSpacing))
+        Text(
+            text = stringResource(R.string.app_name),
+            style = TvMaterialTheme.typography.titleMedium,
+            color = TvMaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1055,7 +1124,8 @@ private fun TvUpdateCard(
                     modifier = Modifier
                         .size(TvMinTouchTarget)
                         .then(downModifier),
-                    colors = tvIconButtonColors()
+                    colors = tvIconButtonColors(),
+                    scale = TvIconButtonScale
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_visibility_off),
@@ -1511,6 +1581,7 @@ private fun TvIgnoredAppsPane(
     snackbarAction: Boolean,
     focusContent: Boolean,
     onFocusConsumed: () -> Unit,
+    showBrand: Boolean,
     bottomPadding: Dp,
     ignoredApps: List<InstalledApp>,
     onBack: () -> Unit,
@@ -1559,150 +1630,158 @@ private fun TvIgnoredAppsPane(
         if (entry?.tryFocus() != true) backFocus.requestFocusSafely()
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopStart
-    ) {
-        Column(
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
             modifier = Modifier
-                .widthIn(max = TvMaxPaneWidth)
                 .fillMaxWidth()
-                .fillMaxHeight()
+                .padding(start = TvListHorizontalPadding, bottom = TvSectionSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvItemSpacing)
         ) {
-            Row(
-                modifier = Modifier.padding(start = TvListHorizontalPadding, bottom = TvItemSpacing),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvItemSpacing)
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(TvMinTouchTarget)
+                    .focusRequester(backFocus)
+                    .focusProperties { if (labeled.isEmpty() && snackbarAction) down = snackbarFocus },
+                colors = tvIconButtonColors(),
+                scale = TvIconButtonScale
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(TvMinTouchTarget)
-                        .focusRequester(backFocus)
-                        .focusProperties { if (labeled.isEmpty() && snackbarAction) down = snackbarFocus },
-                    colors = tvIconButtonColors()
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.back)
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.ignored_apps),
-                    style = TvMaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.semantics { heading() }
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.back)
                 )
             }
+            Text(
+                text = stringResource(R.string.ignored_apps),
+                style = TvMaterialTheme.typography.headlineMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() }
+            )
+            if (showBrand) {
+                TvBrandBadge()
+            }
+        }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val emptyMinHeight = (maxHeight - SmallSpacing - bottomPadding).coerceAtLeast(0.dp)
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = canScroll,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusRequester(focus)
-                        .focusRestorer(),
-                    contentPadding = PaddingValues(
-                        start = TvListHorizontalPadding,
-                        top = SmallSpacing,
-                        end = TvListHorizontalPadding,
-                        bottom = bottomPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
-                ) {
-                    if (labeled.isEmpty()) {
-                        item(key = "empty") {
-                            TvEmptyState(
-                                symbol = R.drawable.ic_visibility_off_large,
-                                title = stringResource(R.string.no_ignored_apps),
-                                modifier = Modifier
-                                    .heightIn(min = emptyMinHeight)
-                                    .animateItem(fade, placement, fade)
-                            )
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopStart
+        ) {
+            val emptyMinHeight = (maxHeight - SmallSpacing - bottomPadding).coerceAtLeast(0.dp)
+            LazyColumn(
+                state = listState,
+                userScrollEnabled = canScroll,
+                modifier = Modifier
+                    .then(if (labeled.isNotEmpty()) Modifier.widthIn(max = TvMaxPaneWidth) else Modifier)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .focusRequester(focus)
+                    .focusRestorer(),
+                contentPadding = PaddingValues(
+                    start = TvListHorizontalPadding,
+                    top = SmallSpacing,
+                    end = TvListHorizontalPadding,
+                    bottom = bottomPadding
+                ),
+                verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
+            ) {
+                if (labeled.isEmpty()) {
+                    item(key = "empty") {
+                        TvEmptyState(
+                            symbol = R.drawable.ic_visibility_off_large,
+                            title = stringResource(R.string.no_ignored_apps),
+                            modifier = Modifier
+                                .heightIn(min = emptyMinHeight)
+                                .animateItem(fade, placement, fade)
+                        )
+                    }
+                } else {
+                    itemsIndexed(labeled, key = { _, (app, _) -> app.packageName }) { index, (app, label) ->
+                        val packageName = app.packageName
+                        val isLast = index == labeled.lastIndex
+                        val actionFocus = remember { FocusRequester() }
+                        DisposableEffect(cards, packageName) {
+                            cards.entries[packageName] = actionFocus
+                            onDispose { cards.entries.remove(packageName) }
                         }
-                    } else {
-                        itemsIndexed(labeled, key = { _, (app, _) -> app.packageName }) { index, (app, label) ->
-                            val packageName = app.packageName
-                            val isLast = index == labeled.lastIndex
-                            val actionFocus = remember { FocusRequester() }
-                            DisposableEffect(cards, packageName) {
-                                cards.entries[packageName] = actionFocus
-                                onDispose { cards.entries.remove(packageName) }
+                        val iconBitmap by produceState(AppIconCache.peek(packageName, iconSizePx), packageName, iconSizePx) {
+                            val cached = AppIconCache.peek(packageName, iconSizePx)
+                            value = cached ?: withContext(Dispatchers.IO) {
+                                AppIconCache.load(context, packageName, iconSizePx)
                             }
-                            val iconBitmap by produceState(AppIconCache.peek(packageName, iconSizePx), packageName, iconSizePx) {
-                                val cached = AppIconCache.peek(packageName, iconSizePx)
-                                value = cached ?: withContext(Dispatchers.IO) {
-                                    AppIconCache.load(context, packageName, iconSizePx)
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(BringWholeCardIntoViewElement)
+                                .onFocusChanged {
+                                    if (it.hasFocus) {
+                                        cards.focused = packageName
+                                    } else if (cards.focused == packageName) {
+                                        cards.focused = null
+                                    }
                                 }
-                            }
-                            Surface(
+                                .animateItem(fade, placement, fade),
+                            shape = TvMaterialTheme.shapes.medium,
+                            colors = SurfaceDefaults.colors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = TvMaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(BringWholeCardIntoViewElement)
-                                    .onFocusChanged {
-                                        if (it.hasFocus) {
-                                            cards.focused = packageName
-                                        } else if (cards.focused == packageName) {
-                                            cards.focused = null
-                                        }
-                                    }
-                                    .animateItem(fade, placement, fade),
-                                shape = TvMaterialTheme.shapes.medium,
-                                colors = SurfaceDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    contentColor = TvMaterialTheme.colorScheme.onSurface
-                                )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
-                                        CapturedAnimatedVisibility(
-                                            visible = iconBitmap != null,
-                                            enter = fadeIn(fade),
-                                            exit = fadeOut(fade)
-                                        ) {
-                                            iconBitmap?.let { bitmap ->
-                                                Image(
-                                                    bitmap = bitmap,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(AppIconSize),
-                                                    contentScale = ContentScale.Fit
-                                                )
-                                            }
+                                Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
+                                    CapturedAnimatedVisibility(
+                                        visible = iconBitmap != null,
+                                        enter = fadeIn(fade),
+                                        exit = fadeOut(fade)
+                                    ) {
+                                        iconBitmap?.let { bitmap ->
+                                            Image(
+                                                bitmap = bitmap,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(AppIconSize),
+                                                contentScale = ContentScale.Fit
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = label,
-                                        style = TvMaterialTheme.typography.titleMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                }
+                                Text(
+                                    text = label,
+                                    style = TvMaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onUnignore(packageName) },
+                                    modifier = Modifier
+                                        .size(TvMinTouchTarget)
+                                        .focusRequester(actionFocus)
+                                        .then(
+                                            if (isLast) {
+                                                Modifier.focusProperties { if (snackbarAction) down = snackbarFocus }
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
+                                    colors = tvIconButtonColors(),
+                                    scale = TvIconButtonScale
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = stringResource(R.string.unignore_app, label)
                                     )
-                                    IconButton(
-                                        onClick = { onUnignore(packageName) },
-                                        modifier = Modifier
-                                            .size(TvMinTouchTarget)
-                                            .focusRequester(actionFocus)
-                                            .then(
-                                                if (isLast) {
-                                                    Modifier.focusProperties { if (snackbarAction) down = snackbarFocus }
-                                                } else {
-                                                    Modifier
-                                                }
-                                            ),
-                                        colors = tvIconButtonColors()
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_close),
-                                            contentDescription = stringResource(R.string.unignore_app, label)
-                                        )
-                                    }
                                 }
                             }
                         }
