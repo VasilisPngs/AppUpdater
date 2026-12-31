@@ -13,7 +13,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.vasilispngs.appupdater.ui.AppUpdaterScreen
+import com.vasilispngs.appupdater.ui.AppUpdaterApp
 import com.vasilispngs.appupdater.ui.AppUpdaterViewModel
 import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
 
@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             themeMode?.let { current ->
                 AppUpdaterTheme {
-                    AppUpdaterScreen(viewModel = viewModel, themeMode = current)
+                    AppUpdaterApp(viewModel = viewModel, themeMode = current)
                 }
                 SideEffect { ready = true }
             }

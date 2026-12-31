@@ -2,24 +2,22 @@ package com.vasilispngs.appupdater
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.foundation.ComposeFoundationFlags
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material3.ComposeMaterial3Flags
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aurora.gplayapi.android.NativeDeviceProperties
 import com.aurora.gplayapi.device.DeviceRegistry
 import com.aurora.gplayapi.engine.OkHttpEngine
-import com.vasilispngs.appupdater.data.api.SharedHttpClient
-import com.vasilispngs.appupdater.data.installer.BundleInstaller
-import com.vasilispngs.appupdater.data.installer.InstallRepository
-import com.vasilispngs.appupdater.data.installer.PackageFiles
-import com.vasilispngs.appupdater.data.installer.PackageInstallerManager
-import com.vasilispngs.appupdater.data.installer.PlayInstaller
-import com.vasilispngs.appupdater.data.installer.SelfUpdater
-import com.vasilispngs.appupdater.data.play.PlayCatalog
-import com.vasilispngs.appupdater.data.preferences.AppPreferences
-import com.vasilispngs.appupdater.data.repository.AppUpdateRepository
+import com.vasilispngs.appupdater.data.AppPreferences
+import com.vasilispngs.appupdater.data.SelfUpdater
+import com.vasilispngs.appupdater.installer.BundleInstaller
+import com.vasilispngs.appupdater.installer.InstallRepository
+import com.vasilispngs.appupdater.installer.PackageFiles
+import com.vasilispngs.appupdater.installer.PackageInstallerManager
+import com.vasilispngs.appupdater.installer.PlayInstaller
+import com.vasilispngs.appupdater.play.PlayCatalog
 import com.vasilispngs.appupdater.ui.AppIconCache
+import com.vasilispngs.appupdater.updates.AppUpdateRepository
+import com.vasilispngs.appupdater.updates.SharedHttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,10 +26,9 @@ class AppUpdaterApplication : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val container by lazy { AppContainer(this, scope) }
 
-    @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate() {
         super.onCreate()
-        ComposeFoundationFlags.isLazyLayoutBringIntoViewContentPaddingEnabled = true
         ComposeMaterial3Flags.isSnackbarStylingFixEnabled = true
         ComposeMaterial3Flags.isPrecisionPointerComponentSizingEnabled = true
     }

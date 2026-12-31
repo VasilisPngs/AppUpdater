@@ -33,13 +33,13 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import com.vasilispngs.appupdater.R
-import com.vasilispngs.appupdater.data.model.AppUpdateInfo
-import com.vasilispngs.appupdater.data.model.InstalledApp
-import com.vasilispngs.appupdater.data.model.PlayVersion
-import com.vasilispngs.appupdater.data.model.SelfUpdate
-import com.vasilispngs.appupdater.data.model.ThemeMode
-import com.vasilispngs.appupdater.data.repository.ScanProblem
+import com.vasilispngs.appupdater.data.AppUpdateInfo
+import com.vasilispngs.appupdater.data.InstalledApp
+import com.vasilispngs.appupdater.data.PlayVersion
+import com.vasilispngs.appupdater.data.SelfUpdate
+import com.vasilispngs.appupdater.data.ThemeMode
 import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
+import com.vasilispngs.appupdater.updates.ScanProblem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -61,7 +61,7 @@ class AppUpdaterBehaviorTest {
 
         compose.setContent {
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(chrome, firefox, signal),
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -106,7 +106,7 @@ class AppUpdaterBehaviorTest {
 
         compose.setContent {
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(chrome, ignoredPackages = setOf(chrome.first.packageName), includeDisabledApps = includeDisabled),
                     themeMode = theme,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -145,7 +145,7 @@ class AppUpdaterBehaviorTest {
     fun emptyIgnoredAppsDisablesScrolling() {
         compose.setContent {
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(),
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -207,7 +207,7 @@ class AppUpdaterBehaviorTest {
 
         compose.setContent {
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(),
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -239,7 +239,7 @@ class AppUpdaterBehaviorTest {
                 inputModeManager.requestInputMode(InputMode.Keyboard)
             }
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(chrome),
                     themeMode = theme,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -279,7 +279,7 @@ class AppUpdaterBehaviorTest {
                 inputModeManager.requestInputMode(InputMode.Keyboard)
             }
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = uiState,
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -309,7 +309,7 @@ class AppUpdaterBehaviorTest {
 
         compose.setContent {
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(problems = listOf(ScanProblem.Offline)),
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -339,7 +339,7 @@ class AppUpdaterBehaviorTest {
     }
 
     @Test
-    fun tvTabNavigationAndTwoColumnUpdatesWork() {
+    fun tvRailNavigationAndUpdatesWork() {
         val firefox = entry("Firefox", play = true)
         val signal = entry("Signal", play = true)
         var refreshCount = 0
@@ -351,7 +351,7 @@ class AppUpdaterBehaviorTest {
                 inputModeManager.requestInputMode(InputMode.Keyboard)
             }
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = loaded(firefox, signal),
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -373,7 +373,7 @@ class AppUpdaterBehaviorTest {
         compose.onNodeWithText(string(R.string.update_all)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(1, playAllCount)
-        compose.onNodeWithText(string(R.string.refresh)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription(string(R.string.refresh)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(1, refreshCount)
 
@@ -391,7 +391,7 @@ class AppUpdaterBehaviorTest {
         compose.waitForIdle()
         compose.onNodeWithText("Firefox").assertIsDisplayed()
 
-        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionLeft) }
         compose.waitForIdle()
         compose.onNodeWithText("Firefox").assertIsDisplayed()
         compose.onNodeWithText(string(R.string.disabled_apps)).assertDoesNotExist()
@@ -413,7 +413,7 @@ class AppUpdaterBehaviorTest {
                 inputModeManager.requestInputMode(InputMode.Keyboard)
             }
             AppUpdaterTheme(darkTheme = true) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = uiState,
                     themeMode = theme,
                     snackbarHostState = remember { SnackbarHostState() },
@@ -439,7 +439,7 @@ class AppUpdaterBehaviorTest {
         selfUpdate = SelfUpdate.Available
         compose.waitForIdle()
         compose.onNodeWithText(string(R.string.self_update_available)).assertIsDisplayed()
-        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionRight) }
         compose.waitForIdle()
         compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionCenter) }
         compose.waitForIdle()

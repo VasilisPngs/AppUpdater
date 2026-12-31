@@ -70,11 +70,11 @@
         </activity>
 
         <service
-            android:name=".data.installer.PlayUpdateService"
+            android:name=".installer.PlayUpdateService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
-            android:name=".data.installer.UpdatedReceiver"
+            android:name=".data.UpdatedReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

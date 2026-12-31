@@ -30,16 +30,16 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.vasilispngs.appupdater.R
-import com.vasilispngs.appupdater.data.installer.PackageFile
-import com.vasilispngs.appupdater.data.model.AppUpdateInfo
-import com.vasilispngs.appupdater.data.model.Failure
-import com.vasilispngs.appupdater.data.model.InstalledApp
-import com.vasilispngs.appupdater.data.model.PlayInstall
-import com.vasilispngs.appupdater.data.model.PlayVersion
-import com.vasilispngs.appupdater.data.model.SelfUpdate
-import com.vasilispngs.appupdater.data.model.ThemeMode
-import com.vasilispngs.appupdater.data.repository.ScanProblem
+import com.vasilispngs.appupdater.data.AppUpdateInfo
+import com.vasilispngs.appupdater.data.Failure
+import com.vasilispngs.appupdater.data.InstalledApp
+import com.vasilispngs.appupdater.data.PlayInstall
+import com.vasilispngs.appupdater.data.PlayVersion
+import com.vasilispngs.appupdater.data.SelfUpdate
+import com.vasilispngs.appupdater.data.ThemeMode
+import com.vasilispngs.appupdater.installer.PackageFile
 import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
+import com.vasilispngs.appupdater.updates.ScanProblem
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -220,7 +220,7 @@ class AccessibilityTest {
     ) {
         compose.setContent {
             AppUpdaterTheme(darkTheme = dark) {
-                AppUpdaterScreen(
+                AppUpdaterApp(
                     uiState = state,
                     themeMode = ThemeMode.System,
                     snackbarHostState = remember { SnackbarHostState() },
