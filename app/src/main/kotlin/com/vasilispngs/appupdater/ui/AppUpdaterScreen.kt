@@ -1247,7 +1247,7 @@ private fun IgnoredAppsView(
     }
 
     LaunchedEffect(labeled.isNotEmpty()) {
-        if (keyboard && labeled.isNotEmpty()) focus.requestFocus()
+        if (keyboard) (if (labeled.isNotEmpty()) focus else exitFocus).requestFocus()
     }
 
     LazyColumn(
@@ -1369,7 +1369,7 @@ private fun PackagesView(
     val loading = allFiles && packages == null
 
     LaunchedEffect(allFiles, packages) {
-        if (inputModeManager.inputMode == InputMode.Keyboard && ((!allFiles && onAllFiles != null) || !packages.isNullOrEmpty())) {
+        if (inputModeManager.inputMode == InputMode.Keyboard && ((!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty()))) {
             focus.requestFocus()
         }
     }
@@ -1545,15 +1545,15 @@ private fun UpdateItem(
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val playFocus = remember { FocusRequester() }
     val apkMirrorFocus = remember { FocusRequester() }
+    val active = install != null
     val entry = when {
-        update.playUpdate != null -> playFocus
+        active || update.playUpdate != null -> playFocus
         update.apkMirrorUrl != null -> apkMirrorFocus
         else -> null
     }
-    val active = install != null
     val wasFocused = cards.focused == packageName
     LaunchedEffect(active) {
-        if (keyboard && wasFocused && (active || update.playUpdate != null)) playFocus.requestFocus()
+        if (keyboard && wasFocused) entry?.requestFocus()
     }
     val cardModifier = remember(cards, packageName) {
         Modifier.onFocusChanged {

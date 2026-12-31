@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,10 +89,23 @@ class SelfUpdater(
         synchronized(lock) {
             if (release == null) return
             if (state.value != SelfUpdate.Available && state.value != SelfUpdate.Failed) return
+            val refresh = state.value == SelfUpdate.Failed
             val checking = work
             state.value = SelfUpdate.Downloading
             work = scope.launch {
                 checking?.join()
+                if (refresh) {
+                    val result = try {
+                        checkRelease()
+                    } catch (_: IOException) {
+                        ReleaseCheck.Unchanged
+                    } catch (_: JSONException) {
+                        ReleaseCheck.Unchanged
+                    }
+                    if (result is ReleaseCheck.Found) {
+                        synchronized(lock) { release = result.release }
+                    }
+                }
                 val newer = release
                 if (newer == null) {
                     state.value = SelfUpdate.Idle
@@ -156,6 +170,7 @@ class SelfUpdater(
             throw exception
         } catch (_: IOException) {
             apk.delete()
+            currentCoroutineContext().ensureActive()
             state.value = SelfUpdate.Failed
             return false
         }
@@ -214,12 +229,16 @@ class SelfUpdater(
     }
 
     private suspend fun <T> executeCancellable(request: Request, read: (Response) -> T): T {
+        currentCoroutineContext().ensureActive()
         val call = calls.newCall(request)
         val onCancel = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
             if (cause is CancellationException) call.cancel()
         }
         return try {
             call.execute().use(read)
+        } catch (exception: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw exception
         } finally {
             onCancel?.dispose()
         }

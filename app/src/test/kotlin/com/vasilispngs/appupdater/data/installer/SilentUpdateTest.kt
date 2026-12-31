@@ -290,6 +290,64 @@ class SilentUpdateTest {
         assertEquals(SelfUpdate.Idle, updater.status.value)
     }
 
+    @Test
+    fun `refreshes release metadata when retrying after rolling tag update`() = runTest(dispatcher) {
+        val source = File(context.cacheDir, "installed.apk").apply { writeText("installed-apk") }
+        context.applicationInfo.sourceDir = source.path
+        val apkBytes = "updated-apk-v2"
+        val updatedDigest = apkBytes.byteInputStream().use(::sha256)
+        var metadataCalls = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val next = if (request.url.encodedPath.endsWith("/AppUpdater.apk")) {
+                    FakeResponse(code = HttpURLConnection.HTTP_OK, body = apkBytes)
+                } else {
+                    metadataCalls++
+                    if (metadataCalls == 1) {
+                        FakeResponse(
+                            code = HttpURLConnection.HTTP_OK,
+                            headers = mapOf("ETag" to "\"v1\""),
+                            body = releaseBody("sha256:stale")
+                        )
+                    } else {
+                        FakeResponse(
+                            code = HttpURLConnection.HTTP_OK,
+                            headers = mapOf("ETag" to "\"v2\""),
+                            body = releaseBody(updatedDigest)
+                        )
+                    }
+                }
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(next.code)
+                    .message("")
+                    .headers(next.headers.toHeaders())
+                    .body(next.body.toResponseBody())
+                    .build()
+            }
+            .build()
+        Session.statuses += listOf(status(PackageInstaller.STATUS_SUCCESS).putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, PACKAGE))
+        val updater = SelfUpdater(context, this, installer, client, { 0L }, dispatcher)
+
+        updater.check()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Available, updater.status.value)
+
+        updater.update()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SelfUpdate.Failed, updater.status.value)
+
+        updater.update()
+        testScheduler.advanceUntilIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, metadataCalls)
+        assertEquals(SelfUpdate.Installing, updater.status.value)
+    }
+
     private suspend fun TestScope.install(): Result<String> {
         val apk = ApkSource("base.apk", 3) { "apk".byteInputStream() }
         val result = async { installer.install(listOf(apk), packageName = PACKAGE) }

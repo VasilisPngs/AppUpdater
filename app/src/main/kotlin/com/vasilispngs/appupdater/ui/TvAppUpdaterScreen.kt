@@ -22,6 +22,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -229,21 +230,25 @@ internal fun TvAppUpdaterScreen(
     val density = LocalDensity.current
     val updatesRefreshFocus = remember { FocusRequester() }
     val packagesRefreshFocus = remember { FocusRequester() }
-    var focusContent by remember { mutableStateOf(true) }
+    val tabFocus = remember { List(TvTopTab.entries.size) { FocusRequester() } }
+    var focusTarget by remember { mutableStateOf<Screen?>(Screen.Updates) }
     var snackbarHeight by remember { mutableIntStateOf(0) }
     val notice = uiState.problems.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text(resources) }
     val snackbarAction = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
     val hasUpdatesList = updates.isNotEmpty() || (uiState.loaded && notice != null)
-    val hasPackagesList = (!allFiles && onAllFiles != null) || !packages.isNullOrEmpty()
+    val hasPackagesList = (!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty())
     val activeUpFocus = when (current) {
         Screen.Updates -> if (hasUpdatesList) updatesFocus else updatesRefreshFocus
         Screen.Packages -> when {
             hasPackagesList -> packagesFocus
             allFiles -> packagesRefreshFocus
-            else -> FocusRequester.Default
+            else -> tabFocus[TvTopTab.Packages.ordinal]
         }
         Screen.Settings -> settingsFocus
         Screen.IgnoredApps -> if (ignoredApps.isNotEmpty()) ignoredFocus else ignoredBackFocus
+    }
+    val topBarDownFocus = snackbarFocus.takeIf {
+        current is Screen.Packages && !allFiles && onAllFiles == null && snackbarAction
     }
 
     Surface(
@@ -270,13 +275,18 @@ internal fun TvAppUpdaterScreen(
                     if (current !is Screen.IgnoredApps) {
                         TvTopBar(
                             activeTab = activeTab,
+                            tabFocus = tabFocus,
+                            downFocus = topBarDownFocus,
                             showBrand = wide,
                             onFocusTab = { tab ->
-                                if (tab != activeTab) onSelectTab(tab.screen)
+                                if (tab != activeTab) {
+                                    focusTarget = null
+                                    onSelectTab(tab.screen)
+                                }
                             },
                             onClickTab = { tab ->
                                 onSelectTab(tab.screen)
-                                focusContent = true
+                                focusTarget = tab.screen
                             }
                         )
 
@@ -291,8 +301,8 @@ internal fun TvAppUpdaterScreen(
                                 refreshFocus = updatesRefreshFocus,
                                 snackbarFocus = snackbarFocus,
                                 snackbarAction = snackbarAction,
-                                focusContent = focusContent,
-                                onFocusConsumed = { focusContent = false },
+                                focusContent = focusTarget == Screen.Updates,
+                                onFocusConsumed = { if (focusTarget == Screen.Updates) focusTarget = null },
                                 wide = wide,
                                 sidebarWidth = sidebarWidth,
                                 paneGap = paneGap,
@@ -319,8 +329,8 @@ internal fun TvAppUpdaterScreen(
                                 refreshFocus = packagesRefreshFocus,
                                 snackbarFocus = snackbarFocus,
                                 snackbarAction = snackbarAction,
-                                focusContent = focusContent,
-                                onFocusConsumed = { focusContent = false },
+                                focusContent = focusTarget == Screen.Packages,
+                                onFocusConsumed = { if (focusTarget == Screen.Packages) focusTarget = null },
                                 sidebarWidth = sidebarWidth,
                                 paneGap = paneGap,
                                 bottomPadding = bottomPadding,
@@ -330,7 +340,10 @@ internal fun TvAppUpdaterScreen(
                                 storageChanges = storageChanges,
                                 onResume = onPackagesResume,
                                 onRefresh = onLoadPackages,
-                                onSelect = onInstallPackage
+                                onSelect = { uri ->
+                                    focusTarget = Screen.Updates
+                                    onInstallPackage(uri)
+                                }
                             )
 
                             Screen.Settings -> TvSettingsPane(
@@ -338,8 +351,8 @@ internal fun TvAppUpdaterScreen(
                                 focus = settingsFocus,
                                 snackbarFocus = snackbarFocus,
                                 snackbarAction = snackbarAction,
-                                focusContent = focusContent,
-                                onFocusConsumed = { focusContent = false },
+                                focusContent = focusTarget == Screen.Settings,
+                                onFocusConsumed = { if (focusTarget == Screen.Settings) focusTarget = null },
                                 bottomPadding = bottomPadding,
                                 themeMode = themeMode,
                                 includeDisabledApps = uiState.includeDisabledApps,
@@ -347,7 +360,7 @@ internal fun TvAppUpdaterScreen(
                                 onIncludeDisabledAppsChange = onIncludeDisabledAppsChange,
                                 onIgnoredApps = {
                                     onOpenIgnoredApps()
-                                    focusContent = true
+                                    focusTarget = Screen.IgnoredApps
                                 },
                                 onTheme = onTheme
                             )
@@ -358,14 +371,14 @@ internal fun TvAppUpdaterScreen(
                                 backFocus = ignoredBackFocus,
                                 snackbarFocus = snackbarFocus,
                                 snackbarAction = snackbarAction,
-                                focusContent = focusContent,
-                                onFocusConsumed = { focusContent = false },
+                                focusContent = focusTarget == Screen.IgnoredApps,
+                                onFocusConsumed = { if (focusTarget == Screen.IgnoredApps) focusTarget = null },
                                 showBrand = wide,
                                 bottomPadding = bottomPadding,
                                 ignoredApps = ignoredApps,
                                 onBack = {
                                     onBack()
-                                    focusContent = true
+                                    focusTarget = backStack.lastOrNull()
                                 },
                                 onUnignore = onUnignore
                             )
@@ -383,12 +396,12 @@ internal fun TvAppUpdaterScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 onBack = {
                                     onBack()
-                                    focusContent = true
+                                    focusTarget = backStack.lastOrNull()
                                 },
                                 transitionSpec = { tvTabTransition(initialState.key, targetState.key, spatial, fade) },
                                 popTransitionSpec = { tvTabTransition(initialState.key, targetState.key, spatial, fade) },
                                 predictivePopTransitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }
-                            ) { screen -> NavEntry(screen, content = paneContent) }
+                            ) { screen -> NavEntry(screen, contentKey = screen.toString(), content = paneContent) }
                         }
                     }
                 }
@@ -453,6 +466,8 @@ private fun TvPivotScroll(
 @Composable
 private fun TvTopBar(
     activeTab: TvTopTab,
+    tabFocus: List<FocusRequester>,
+    downFocus: FocusRequester?,
     showBrand: Boolean,
     onFocusTab: (TvTopTab) -> Unit,
     onClickTab: (TvTopTab) -> Unit
@@ -471,7 +486,11 @@ private fun TvTopBar(
     ) {
         TabRow(
             selectedTabIndex = activeTab.ordinal,
-            modifier = Modifier.focusRestorer(),
+            modifier = Modifier
+                .focusProperties {
+                    onEnter = { tabFocus[activeTab.ordinal].requestFocusSafely() }
+                }
+                .focusGroup(),
             indicator = { tabPositions, doesTabRowHaveFocus ->
                 TabRowDefaults.PillIndicator(
                     currentTabPosition = tabPositions[activeTab.ordinal],
@@ -487,7 +506,16 @@ private fun TvTopBar(
                     onFocus = { onFocusTab(tab) },
                     onClick = { onClickTab(tab) },
                     colors = tabColors,
-                    modifier = Modifier.heightIn(min = TvMinTouchTarget)
+                    modifier = Modifier
+                        .heightIn(min = TvMinTouchTarget)
+                        .focusRequester(tabFocus[tab.ordinal])
+                        .then(
+                            if (tab == activeTab && downFocus != null) {
+                                Modifier.focusProperties { down = downFocus }
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     Text(
                         text = stringResource(tab.labelRes),
@@ -669,8 +697,7 @@ private fun TvUpdatesPane(
             }
 
             Button(
-                onClick = onRefresh,
-                enabled = !loading && !refreshing,
+                onClick = { if (!loading && !refreshing) onRefresh() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = TvMinTouchTarget)
@@ -822,8 +849,7 @@ private fun TvUpdatesPane(
                                             .animateItem(fade, placement, fade)
                                     ) {
                                         Button(
-                                            onClick = onRefresh,
-                                            enabled = !refreshing,
+                                            onClick = { if (!refreshing) onRefresh() },
                                             modifier = Modifier
                                                 .heightIn(min = TvMinTouchTarget)
                                                 .focusProperties { if (snackbarAction) down = snackbarFocus },
@@ -893,18 +919,16 @@ private fun TvUpdateCard(
     val packageName = app.packageName
     val playFocus = remember { FocusRequester() }
     val apkMirrorFocus = remember { FocusRequester() }
+    val active = install != null
     val entry = when {
-        update.playUpdate != null -> playFocus
+        active || update.playUpdate != null -> playFocus
         update.apkMirrorUrl != null -> apkMirrorFocus
         else -> null
     }
-    val active = install != null
     val wasFocused = cards.focused == packageName
 
     LaunchedEffect(active) {
-        if (wasFocused && (active || update.playUpdate != null)) {
-            playFocus.requestFocusSafely()
-        }
+        if (wasFocused) entry?.requestFocusSafely()
     }
 
     DisposableEffect(cards, packageName, entry) {
@@ -1196,7 +1220,7 @@ private fun TvPackagesPane(
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
     val loading = allFiles && packages == null
-    val hasFocusableList = (!allFiles && onAllFiles != null) || !packages.isNullOrEmpty()
+    val hasFocusableList = (!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty())
 
     LaunchedEffect(focusContent, allFiles, packages) {
         if (!focusContent || loading) return@LaunchedEffect
@@ -1220,8 +1244,7 @@ private fun TvPackagesPane(
                 verticalArrangement = Arrangement.spacedBy(TvItemSpacing)
             ) {
                 Button(
-                    onClick = onRefresh,
-                    enabled = !loading,
+                    onClick = { if (!loading) onRefresh() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = TvMinTouchTarget)
@@ -1473,6 +1496,7 @@ private fun TvSettingsPane(
                 userScrollEnabled = canScroll,
                 modifier = Modifier
                     .fillMaxSize()
+                    .focusRequester(focus)
                     .focusRestorer(),
                 contentPadding = PaddingValues(
                     start = TvListHorizontalPadding,
@@ -1498,7 +1522,6 @@ private fun TvSettingsPane(
                         interactionSource = interactionSource,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(focus)
                             .semantics {
                                 role = Role.Switch
                                 toggleableState = ToggleableState(includeDisabledApps)
@@ -1634,7 +1657,7 @@ private fun TvIgnoredAppsPane(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = TvListHorizontalPadding, bottom = TvSectionSpacing),
+                .padding(start = TvListHorizontalPadding, top = 2.dp, bottom = TvSectionSpacing),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvItemSpacing)
         ) {
@@ -1831,7 +1854,10 @@ private fun TvSnackbarHost(
                 )
                 if (actionLabel != null) {
                     Button(
-                        onClick = { data.performAction() },
+                        onClick = {
+                            upFocus.requestFocusSafely()
+                            data.performAction()
+                        },
                         modifier = Modifier
                             .heightIn(min = TvMinTouchTarget)
                             .focusRequester(actionFocus)
@@ -1858,9 +1884,13 @@ internal fun TvThemeDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = dialogProperties()) {
         val windowInfo = LocalWindowInfo.current
+        var focusedOnWindow by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { focus.requestFocusSafely() }
         LaunchedEffect(windowInfo.isWindowFocused) {
-            if (windowInfo.isWindowFocused) focus.requestFocusSafely()
+            if (windowInfo.isWindowFocused && !focusedOnWindow) {
+                focusedOnWindow = true
+                focus.requestFocusSafely()
+            }
         }
         Surface(
             modifier = Modifier.widthIn(min = TvDialogMinWidth, max = TvDialogMaxWidth),
@@ -1885,6 +1915,7 @@ internal fun TvThemeDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .verticalScroll(scrollState, enabled = scrollState.canScrollForward || scrollState.canScrollBackward)
                         .padding(vertical = 4.dp)
                         .selectableGroup(),

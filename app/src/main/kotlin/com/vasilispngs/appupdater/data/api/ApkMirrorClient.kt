@@ -5,6 +5,7 @@ import com.vasilispngs.appupdater.data.model.ApkMirrorApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -33,6 +34,7 @@ class ApkMirrorClient(private val userAgent: String) {
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
+        currentCoroutineContext().ensureActive()
         val call = SharedHttpClient.instance.newCall(request)
         val onCancel = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
             if (cause is CancellationException) call.cancel()
@@ -42,6 +44,9 @@ class ApkMirrorClient(private val userAgent: String) {
                 if (!response.isSuccessful) throw HttpStatusException(response.code)
                 response.body.string()
             }
+        } catch (exception: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw exception
         } finally {
             onCancel?.dispose()
         }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
@@ -104,6 +105,7 @@ class PlayInstaller(
             throw exception
         } catch (exception: Exception) {
             preapproved?.let(packageInstaller::abandon)
+            coroutineContext.ensureActive()
             Result.failure(exception)
         } finally {
             onCancel?.dispose()

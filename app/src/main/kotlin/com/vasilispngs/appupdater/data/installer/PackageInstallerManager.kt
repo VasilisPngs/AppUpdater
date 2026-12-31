@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,6 +104,7 @@ class PackageInstallerManager(
         } catch (exception: Exception) {
             val _ = runCatching { session.close() }
             abandon(sessionId)
+            coroutineContext.ensureActive()
             return@withContext Result.failure(exception.withoutRoom(size, packageName))
         }
         val refused = status.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) ==

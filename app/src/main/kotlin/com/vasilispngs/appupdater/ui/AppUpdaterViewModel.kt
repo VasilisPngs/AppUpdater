@@ -121,7 +121,7 @@ class AppUpdaterViewModel(
                 val message = UserMessage(nextMessageId++, event)
                 state.update { it.copy(messages = it.messages + message) }
                 if (availablePackages.value != null && (event is InstallEvent.Installed || event is InstallEvent.Finished)) {
-                    availablePackages.value = packageFiles.list()
+                    refreshPackages()
                 }
             }
         }
@@ -175,6 +175,13 @@ class AppUpdaterViewModel(
         packagesJob?.cancel()
         packagesJob = viewModelScope.launch {
             availablePackages.value = null
+            availablePackages.value = packageFiles.list()
+        }
+    }
+
+    private fun refreshPackages() {
+        packagesJob?.cancel()
+        packagesJob = viewModelScope.launch {
             availablePackages.value = packageFiles.list()
         }
     }

@@ -35,6 +35,8 @@ class InstallRepository(
     private val bundleStates = MutableStateFlow<Map<String, InstallState>>(emptyMap())
     private val playLock = Any()
     private val activePlayRuns = HashMap<String, Long>()
+    private var pendingLoaded = false
+    private val touchedPlayPackages = HashSet<String>()
     private var nextPlayRun = 0L
     private val playStates = MutableStateFlow<Map<String, PlayInstall>>(emptyMap())
     private val finished = Channel<InstallEvent>(Channel.BUFFERED)
@@ -47,13 +49,13 @@ class InstallRepository(
     init {
         scope.launch(Dispatchers.IO) {
             val pending = PlayUpdateService.pendingPackages(context)
-            if (pending.isNotEmpty()) {
-                synchronized(playLock) {
-                    val missing = pending.filterNot { it in playStates.value }
-                    if (missing.isNotEmpty()) {
-                        playStates.value = playStates.value + missing.associateWith { PlayInstall(null) }
-                    }
+            synchronized(playLock) {
+                val missing = pending.filterNot { it in playStates.value || it in touchedPlayPackages }
+                if (missing.isNotEmpty()) {
+                    playStates.value = playStates.value + missing.associateWith { PlayInstall(null) }
                 }
+                pendingLoaded = true
+                touchedPlayPackages.clear()
             }
             bundleInstaller.cleanStale()
         }
@@ -81,6 +83,7 @@ class InstallRepository(
         val packageName = update.packageName
         val token = synchronized(playLock) {
             if (packageName in playStates.value) return
+            touchPlayPackageLocked(packageName)
             val id = ++nextPlayRun
             activePlayRuns[packageName] = id
             playStates.value = playStates.value + (packageName to PlayInstall(null))
@@ -96,6 +99,7 @@ class InstallRepository(
 
     fun cancelPlayUpdate(packageName: String) {
         synchronized(playLock) {
+            touchPlayPackageLocked(packageName)
             activePlayRuns.remove(packageName)
             playStates.value = playStates.value - packageName
         }
@@ -105,6 +109,7 @@ class InstallRepository(
     fun cancelAllPlayUpdates() {
         val packages = synchronized(playLock) {
             val current = playStates.value.keys
+            current.forEach(::touchPlayPackageLocked)
             activePlayRuns.clear()
             playStates.value = emptyMap()
             current
@@ -113,6 +118,7 @@ class InstallRepository(
     }
 
     internal fun startPlayRun(packageName: String): Long = synchronized(playLock) {
+        touchPlayPackageLocked(packageName)
         val token = ++nextPlayRun
         activePlayRuns[packageName] = token
         playStates.value = playStates.value + (packageName to PlayInstall(null))
@@ -129,11 +135,16 @@ class InstallRepository(
 
     internal fun clearPlayState(packageName: String, runToken: Long) {
         synchronized(playLock) {
+            touchPlayPackageLocked(packageName)
             if (activePlayRuns[packageName] == runToken) {
                 activePlayRuns.remove(packageName)
                 playStates.value = playStates.value - packageName
             }
         }
+    }
+
+    private fun touchPlayPackageLocked(packageName: String) {
+        if (!pendingLoaded) touchedPlayPackages += packageName
     }
 
     suspend fun runPlayUpdate(

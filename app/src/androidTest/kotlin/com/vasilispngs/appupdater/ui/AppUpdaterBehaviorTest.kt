@@ -386,6 +386,15 @@ class AppUpdaterBehaviorTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithText(string(R.string.disabled_apps)).assertIsDisplayed()
+
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Firefox").assertIsDisplayed()
+
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Firefox").assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.disabled_apps)).assertDoesNotExist()
     }
 
     @Test
