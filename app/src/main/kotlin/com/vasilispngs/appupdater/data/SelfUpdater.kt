@@ -4,7 +4,6 @@ import android.content.Context
 import com.vasilispngs.appupdater.installer.ApkSource
 import com.vasilispngs.appupdater.installer.COPY_BUFFER_SIZE
 import com.vasilispngs.appupdater.installer.PackageInstallerManager
-import com.vasilispngs.appupdater.updates.SharedHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope

@@ -1,4 +1,4 @@
-package com.vasilispngs.appupdater.updates
+package com.vasilispngs.appupdater.data
 
 import okhttp3.OkHttpClient
 import okhttp3.android.AndroidDns

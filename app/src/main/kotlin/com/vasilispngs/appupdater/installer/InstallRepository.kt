@@ -5,11 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import com.vasilispngs.appupdater.data.AppUpdateInfo
 import com.vasilispngs.appupdater.data.Failure
-import com.vasilispngs.appupdater.data.InstallEvent
-import com.vasilispngs.appupdater.data.InstallState
-import com.vasilispngs.appupdater.data.PlayInstall
-import com.vasilispngs.appupdater.data.PlayUpdate
-import com.vasilispngs.appupdater.data.installEvent
+import com.vasilispngs.appupdater.play.PlayInstall
+import com.vasilispngs.appupdater.play.PlayUpdate
 import com.vasilispngs.appupdater.play.playUpdateFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

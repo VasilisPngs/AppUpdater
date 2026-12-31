@@ -10,10 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.vasilispngs.appupdater.AppUpdaterApplication
 import com.vasilispngs.appupdater.data.AppPreferences
 import com.vasilispngs.appupdater.data.AppUpdateInfo
-import com.vasilispngs.appupdater.data.InstallEvent
-import com.vasilispngs.appupdater.data.InstallState
 import com.vasilispngs.appupdater.data.InstalledApp
-import com.vasilispngs.appupdater.data.PlayInstall
 import com.vasilispngs.appupdater.data.SelfUpdate
 import com.vasilispngs.appupdater.data.SelfUpdater
 import com.vasilispngs.appupdater.data.ThemeMode
@@ -21,9 +18,12 @@ import com.vasilispngs.appupdater.data.mergeScan
 import com.vasilispngs.appupdater.data.offersFromApkMirror
 import com.vasilispngs.appupdater.data.pending
 import com.vasilispngs.appupdater.data.visible
+import com.vasilispngs.appupdater.installer.InstallEvent
 import com.vasilispngs.appupdater.installer.InstallRepository
+import com.vasilispngs.appupdater.installer.InstallState
 import com.vasilispngs.appupdater.installer.PackageFile
 import com.vasilispngs.appupdater.installer.PackageFiles
+import com.vasilispngs.appupdater.play.PlayInstall
 import com.vasilispngs.appupdater.updates.AppUpdateRepository
 import com.vasilispngs.appupdater.updates.ScanProblem
 import com.vasilispngs.appupdater.updates.ScanStatus

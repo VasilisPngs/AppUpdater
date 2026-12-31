@@ -13,11 +13,10 @@ import android.os.SystemClock
 import com.vasilispngs.appupdater.AppUpdaterApplication
 import com.vasilispngs.appupdater.R
 import com.vasilispngs.appupdater.data.Failure
-import com.vasilispngs.appupdater.data.InstallEvent
-import com.vasilispngs.appupdater.data.PlayUpdate
 import com.vasilispngs.appupdater.data.UPDATES_CHANNEL
 import com.vasilispngs.appupdater.data.createUpdatesChannel
 import com.vasilispngs.appupdater.data.openApp
+import com.vasilispngs.appupdater.play.PlayUpdate
 import com.vasilispngs.appupdater.ui.latestOnPlay
 import com.vasilispngs.appupdater.ui.text
 import kotlinx.coroutines.CoroutineScope

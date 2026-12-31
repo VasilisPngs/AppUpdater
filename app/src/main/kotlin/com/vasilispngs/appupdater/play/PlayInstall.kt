@@ -1,4 +1,4 @@
-package com.vasilispngs.appupdater.data
+package com.vasilispngs.appupdater.play
 
 data class PlayInstall(val progress: Float?)
 

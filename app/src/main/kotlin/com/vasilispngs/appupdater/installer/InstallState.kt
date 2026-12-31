@@ -1,4 +1,6 @@
-package com.vasilispngs.appupdater.data
+package com.vasilispngs.appupdater.installer
+
+import com.vasilispngs.appupdater.data.Failure
 
 sealed interface InstallState {
     val appName: String

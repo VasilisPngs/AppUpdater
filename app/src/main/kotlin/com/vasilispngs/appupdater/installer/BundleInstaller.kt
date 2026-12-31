@@ -17,7 +17,6 @@ import android.util.DisplayMetrics
 import androidx.core.net.toFile
 import com.vasilispngs.appupdater.data.Failure
 import com.vasilispngs.appupdater.data.FailureException
-import com.vasilispngs.appupdater.data.InstallState
 import com.vasilispngs.appupdater.data.appLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher

@@ -1,5 +1,6 @@
 package com.vasilispngs.appupdater.data
 
+import android.content.pm.PackageManager
 import java.util.Locale
 
 data class InstalledApp(
@@ -27,6 +28,36 @@ data class AppUpdateInfo(
 )
 
 data class PlayVersion(val name: String, val code: Long, val paid: Boolean = false)
+
+sealed interface Failure {
+    data object Blocked : Failure
+    data object Conflict : Failure
+    data object Incompatible : Failure
+    data object Invalid : Failure
+    data object Storage : Failure
+    data object NotInstalled : Failure
+    data object BadFile : Failure
+    data class MissingLibrary(val library: String) : Failure
+    data object NotOffered : Failure
+    data object PlayUnavailable : Failure
+    data object PlayUnreachable : Failure
+    data object Unverified : Failure
+}
+
+class FailureException(val failure: Failure, cause: Throwable? = null) : Exception(cause)
+
+private val PreReleaseMarker =
+    Regex("(?:alpha|beta|(?<![a-z])(?:canary|dev|preview))(?![a-z])", RegexOption.IGNORE_CASE)
+
+internal fun isStableRelease(value: String): Boolean =
+    value.isBlank() || !PreReleaseMarker.containsMatchIn(value)
+
+internal fun PackageManager.appLabel(packageName: String): String = runCatching {
+    getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        .loadLabel(this)
+        .toString()
+        .trim()
+}.getOrNull()?.ifEmpty { null } ?: packageName
 
 internal val NEWEST_FIRST = compareByDescending<AppUpdateInfo> { it.publishedAt ?: Long.MIN_VALUE }
     .thenBy { it.appName.lowercase(Locale.ROOT) }

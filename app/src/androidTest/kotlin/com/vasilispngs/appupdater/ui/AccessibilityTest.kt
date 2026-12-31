@@ -33,11 +33,11 @@ import com.vasilispngs.appupdater.R
 import com.vasilispngs.appupdater.data.AppUpdateInfo
 import com.vasilispngs.appupdater.data.Failure
 import com.vasilispngs.appupdater.data.InstalledApp
-import com.vasilispngs.appupdater.data.PlayInstall
 import com.vasilispngs.appupdater.data.PlayVersion
 import com.vasilispngs.appupdater.data.SelfUpdate
 import com.vasilispngs.appupdater.data.ThemeMode
 import com.vasilispngs.appupdater.installer.PackageFile
+import com.vasilispngs.appupdater.play.PlayInstall
 import com.vasilispngs.appupdater.ui.theme.AppUpdaterTheme
 import com.vasilispngs.appupdater.updates.ScanProblem
 import org.junit.Before

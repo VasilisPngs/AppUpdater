@@ -1,5 +1,6 @@
 package com.vasilispngs.appupdater.updates
 
+import com.vasilispngs.appupdater.data.SharedHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext

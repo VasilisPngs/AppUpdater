@@ -9,6 +9,7 @@ import com.aurora.gplayapi.device.DeviceRegistry
 import com.aurora.gplayapi.engine.OkHttpEngine
 import com.vasilispngs.appupdater.data.AppPreferences
 import com.vasilispngs.appupdater.data.SelfUpdater
+import com.vasilispngs.appupdater.data.SharedHttpClient
 import com.vasilispngs.appupdater.installer.BundleInstaller
 import com.vasilispngs.appupdater.installer.InstallRepository
 import com.vasilispngs.appupdater.installer.PackageFiles
@@ -17,7 +18,6 @@ import com.vasilispngs.appupdater.installer.PlayInstaller
 import com.vasilispngs.appupdater.play.PlayCatalog
 import com.vasilispngs.appupdater.ui.AppIconCache
 import com.vasilispngs.appupdater.updates.AppUpdateRepository
-import com.vasilispngs.appupdater.updates.SharedHttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

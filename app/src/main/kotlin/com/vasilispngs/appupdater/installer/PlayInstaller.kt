@@ -9,9 +9,9 @@ import com.aurora.gplayapi.model.Delivery
 import com.aurora.gplayapi.model.PatchFormat
 import com.vasilispngs.appupdater.data.Failure
 import com.vasilispngs.appupdater.data.FailureException
+import com.vasilispngs.appupdater.data.SharedHttpClient
 import com.vasilispngs.appupdater.play.PlayCatalog
 import com.vasilispngs.appupdater.play.playCertificateHash
-import com.vasilispngs.appupdater.updates.SharedHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
