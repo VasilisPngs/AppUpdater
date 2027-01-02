@@ -45,6 +45,60 @@ jobs:
           build-mode: none
 
       - name: Perform CodeQL Analysis
+        id: analyze
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
+
+      - name: Check CodeQL SARIF results
+        env:
+          SARIF_DIR: ${{ steps.analyze.outputs.sarif-output }}
+          LANG_NAME: ${{ matrix.language }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          lang = os.environ.get("LANG_NAME", "unknown")
+          sarif_path = Path(os.environ.get("SARIF_DIR", ""))
+          files = [sarif_path] if sarif_path.is_file() else sorted(sarif_path.glob("*.sarif"))
+          if not files:
+              print(f"::error::No CodeQL SARIF files found in {sarif_path}")
+              sys.exit(1)
+
+          findings = []
+          for path in files:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              for run in data.get("runs") or []:
+                  for res in run.get("results") or []:
+                      rule = str(res.get("ruleId") or "unknown")
+                      level = str(res.get("level") or "warning")
+                      msg = str((res.get("message") or {}).get("text") or "").replace("\n", " ").strip()
+                      uri = ""
+                      line = 1
+                      locs = res.get("locations") or []
+                      if locs:
+                          phys = (locs[0].get("physicalLocation") or {})
+                          uri = str((phys.get("artifactLocation") or {}).get("uri") or "")
+                          line = int((phys.get("region") or {}).get("startLine") or 1)
+                      findings.append((rule, level, uri, line, msg))
+
+          summary_lines = [f"### CodeQL (`{lang}`) — **{len(findings)}** finding(s)"]
+          if findings:
+              summary_lines.extend(["", "| Rule | Level | Location | Message |", "| --- | --- | --- | --- |"])
+              for rule, level, uri, line, msg in findings:
+                  loc = f"file={uri},line={line}" if uri else ""
+                  prefix = f"::error {loc}::" if loc else "::error::"
+                  print(f"{prefix}CodeQL [{rule}] ({level}): {msg}")
+                  summary_lines.append(f"| `{rule}` | `{level}` | `{uri}:{line}` | {msg} |")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(summary_lines) + "\n\n")
+
+          print("\n".join(summary_lines))
+          sys.exit(1 if findings else 0)
+          PY

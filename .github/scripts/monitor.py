@@ -400,14 +400,23 @@ def normalize_shared_kt(content: str) -> str:
     return re.sub(r"\bfun (?:AppUpdater|Adblock|VideoPlayer)Theme\(", "fun AppTheme(", normalized)
 
 
+def is_release_ignored(path: str) -> bool:
+    return (
+        path.endswith(".md")
+        or path.startswith(".agents/")
+        or path in (".github/workflows/codeql.yml", ".github/workflows/monitor.yml", ".github/scripts/monitor.py")
+    )
+
+
 def check_repo_health(repo: str) -> dict:
     b_status, branch_data = gh_api(f"repos/{OWNER}/{repo}/branches")
     r_status, main_ref = gh_api(f"repos/{OWNER}/{repo}/git/ref/heads/main")
     w_status, runs_data = gh_api(f"repos/{OWNER}/{repo}/actions/workflows/release.yml/runs?branch=main&per_page=1")
+    cq_status, cq_data = gh_api(f"repos/{OWNER}/{repo}/actions/workflows/codeql.yml/runs?branch=main&per_page=1")
     rel_status, rel = gh_api(f"repos/{OWNER}/{repo}/releases/tags/{repo}")
     t_status, tag_ref = gh_api(f"repos/{OWNER}/{repo}/git/ref/tags/{repo}")
 
-    if any(s != 200 for s in (b_status, r_status, w_status, rel_status, t_status)):
+    if any(s != 200 for s in (b_status, r_status, w_status, cq_status, rel_status, t_status)):
         return {"repo": repo, "api_error": True}
 
     branches = [b["name"] for b in branch_data] if isinstance(branch_data, list) else []
@@ -424,6 +433,16 @@ def check_repo_health(repo: str) -> dict:
             "head_sha": r["head_sha"],
         }
 
+    latest_codeql = None
+    if isinstance(cq_data, dict) and cq_data.get("workflow_runs"):
+        c = cq_data["workflow_runs"][0]
+        latest_codeql = {
+            "id": c["id"],
+            "status": c["status"],
+            "conclusion": c["conclusion"],
+            "head_sha": c["head_sha"],
+        }
+
     tag_sha = ""
     if isinstance(tag_ref, dict) and "object" in tag_ref:
         tag_sha = tag_ref["object"]["sha"]
@@ -431,6 +450,16 @@ def check_repo_health(repo: str) -> dict:
             _, deref = gh_api(f"repos/{OWNER}/{repo}/git/tags/{tag_sha}")
             if isinstance(deref, dict) and "object" in deref:
                 tag_sha = deref["object"]["sha"]
+
+    ignored_only_ahead = False
+    tag_in_sync = bool(head_sha and tag_sha == head_sha)
+    if head_sha and tag_sha and not tag_in_sync:
+        cmp_status, cmp_data = gh_api(f"repos/{OWNER}/{repo}/compare/{tag_sha}...{head_sha}")
+        if cmp_status == 200 and isinstance(cmp_data, dict) and cmp_data.get("status") == "ahead":
+            cmp_files = cmp_data.get("files") or []
+            if cmp_files and all(is_release_ignored(str(f.get("filename") or "")) for f in cmp_files):
+                ignored_only_ahead = True
+                tag_in_sync = True
 
     apk_name = f"{repo}.apk"
     apk_mb = None
@@ -449,8 +478,10 @@ def check_repo_health(repo: str) -> dict:
         "api_error": False,
         "head_sha": head_sha,
         "tag_sha": tag_sha,
-        "tag_in_sync": bool(head_sha and tag_sha == head_sha),
+        "tag_in_sync": tag_in_sync,
+        "ignored_only_ahead": ignored_only_ahead,
         "latest_run": latest_run,
+        "latest_codeql": latest_codeql,
         "apk_mb": apk_mb,
         "apk_http": apk_http,
         "apk_updated_at": apk_updated_at,
@@ -866,9 +897,16 @@ def main() -> int:
         h = health_by_repo[repo]
         run = h["latest_run"]
         run_str = f"#{run['id']} `{run['status']}/{run['conclusion']}`" if run else "none"
-        if not run or run["status"] != "completed" or run["conclusion"] != "success" or run["head_sha"] != h["head_sha"]:
+        expected_sha = h["tag_sha"] if h["ignored_only_ahead"] else h["head_sha"]
+        if not run or run["status"] != "completed" or run["conclusion"] != "success" or run["head_sha"] != expected_sha:
             if not (run and run["status"] in ("queued", "in_progress")):
-                actionable.append(f"`{repo}` latest Release run not green on HEAD ({run_str})")
+                actionable.append(f"`{repo}` latest Release run not green on release HEAD ({run_str})")
+        cq = h["latest_codeql"]
+        cq_str = f"#{cq['id']} `{cq['status']}/{cq['conclusion']}`" if cq else "none"
+        if not cq:
+            actionable.append(f"`{repo}` has no CodeQL workflow run on `main`")
+        elif cq["status"] == "completed" and cq["conclusion"] != "success":
+            actionable.append(f"`{repo}` latest CodeQL run failed ({cq_str})")
         if not h["tag_in_sync"]:
             actionable.append(f"`{repo}` release tag `{repo}` out of sync with `main` (`{h['head_sha'][:7]}` vs `{h['tag_sha'][:7]}`)")
         if h["apk_http"] not in (200, 206):
@@ -877,7 +915,7 @@ def main() -> int:
             actionable.append(f"`{repo}` stale non-main branch(es): {', '.join(h['stale_branches'])}")
         apk_str = f"{h['apk_mb']:.2f} MB (HTTP {h['apk_http']})" if h["apk_mb"] is not None else "missing"
         health_rows.append(
-            f"| `{repo}` | `{h['head_sha'][:7]}` | {run_str} | `{'IN_SYNC' if h['tag_in_sync'] else 'OUT_OF_SYNC'}` | {apk_str} | {len(h['stale_branches'])} |"
+            f"| `{repo}` | `{h['head_sha'][:7]}` | {run_str} | {cq_str} | `{'IN_SYNC' if h['tag_in_sync'] else 'OUT_OF_SYNC'}` | {apk_str} | {len(h['stale_branches'])} |"
         )
 
     security_rows: list[str] = []
@@ -909,8 +947,8 @@ def main() -> int:
     report_lines = [
         "### Release & Repo Health",
         "",
-        "| Repo | HEAD | Latest Release Run | Tag Sync | APK | Stale Branches |",
-        "| --- | --- | --- | --- | --- | ---: |",
+        "| Repo | HEAD | Latest Release Run | CodeQL | Tag Sync | APK | Stale Branches |",
+        "| --- | --- | --- | --- | --- | --- | ---: |",
         *health_rows,
         "",
         "### Runtime Security (SBOM + OSV)",
