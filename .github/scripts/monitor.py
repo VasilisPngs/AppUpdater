@@ -27,6 +27,9 @@ SDK_REPO_XML = "https://dl.google.com/android/repository/repository2-3.xml"
 GOOGLE_APIS_XML = "https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml"
 GOOGLE_TV_XML = "https://dl.google.com/android/repository/sys-img/google-tv/sys-img2-3.xml"
 CORRETTO_INDEX_URL = "https://corretto.github.io/corretto-downloads/latest_links/indexmap_with_checksum.json"
+OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
+OSV_VULN_URL = "https://api.osv.dev/v1/vulns/{}"
+OSV_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 ISSUE_TITLE = "Android maintenance report"
 ISSUE_LABEL = "maintenance"
@@ -53,6 +56,7 @@ VERSION_TO_COORD = {
     "sqlite": ("androidx.sqlite", "sqlite-framework", GOOGLE_MAVEN),
     "media3": ("androidx.media3", "media3-exoplayer", GOOGLE_MAVEN),
     "chardet4j": ("com.sigpwned", "chardet4j", MAVEN_CENTRAL),
+    "guava": ("com.google.guava", "guava", MAVEN_CENTRAL),
     "okhttp": ("com.squareup.okhttp3", "okhttp", MAVEN_CENTRAL),
     "kotlinxCoroutines": ("org.jetbrains.kotlinx", "kotlinx-coroutines-android", MAVEN_CENTRAL),
     "kotlinxSerialization": ("org.jetbrains.kotlinx", "kotlinx-serialization-core", MAVEN_CENTRAL),
@@ -150,7 +154,7 @@ def check_url_status(url: str) -> int:
 
 
 def version_key(v: str):
-    cleaned = v.strip().lstrip("v").replace("robolectric-", "")
+    cleaned = re.sub(r"-(?:android|jre)$", "", v.strip(), flags=re.I).lstrip("v").replace("robolectric-", "")
     m = re.match(r"^([0-9][0-9.]*)(?:[-._]?([A-Za-z]+)([0-9]*))?(?:[-._]?([A-Za-z0-9]+))?$", cleaned)
     if not m:
         nums = tuple(int(x) for x in re.findall(r"\d+", cleaned))
@@ -175,13 +179,17 @@ def version_key(v: str):
     return (nums, rank, stage_num, m.group(4) or "")
 
 
-def is_clean_version(v: str) -> bool:
+def is_clean_version(v: str, suffix: str = "") -> bool:
+    if suffix:
+        if not v.endswith(suffix):
+            return False
+        v = v[: -len(suffix)]
     if any(x in v.lower() for x in ("snapshot", "nightly", "dev", "eap")):
         return False
     return bool(re.match(r"^v?\d+(\.\d+)*(-?(alpha|beta|rc|m|milestone|canary|cr)[-._]?\d*)?$", v, re.I))
 
 
-def check_maven(group: str, artifact: str, base_url: str) -> tuple[str | None, str | None]:
+def check_maven(group: str, artifact: str, base_url: str, suffix: str = "") -> tuple[str | None, str | None]:
     path = f"{group.replace('.', '/')}/{artifact}/maven-metadata.xml"
     xml_text = fetch_text(f"{base_url}/{path}")
     if not xml_text:
@@ -191,7 +199,7 @@ def check_maven(group: str, artifact: str, base_url: str) -> tuple[str | None, s
     except ET.ParseError:
         return None, None
     versions = [el.text.strip() for el in root.findall(".//versioning/versions/version") if el.text]
-    versions = [v for v in versions if is_clean_version(v)]
+    versions = [v for v in versions if is_clean_version(v, suffix)]
     if not versions:
         return None, None
     latest_any = max(versions, key=version_key)
@@ -450,6 +458,105 @@ def check_repo_health(repo: str) -> dict:
     }
 
 
+def fetch_osv_vuln(vid: str, pkg_name: str, cache: dict[str, dict]) -> dict:
+    if vid not in cache:
+        data: dict = {}
+        if OSV_ID_RE.fullmatch(vid):
+            raw = fetch_text(OSV_VULN_URL.format(vid), timeout=15)
+            if raw:
+                try:
+                    data = json.loads(raw)
+                except json.JSONDecodeError:
+                    data = {}
+        cache[vid] = data
+    data = cache[vid]
+    severity = str((data.get("database_specific") or {}).get("severity") or "UNKNOWN")
+    cves = [a for a in (data.get("aliases") or []) if isinstance(a, str) and a.startswith("CVE-")]
+    summary = str(data.get("summary") or "").strip()
+    fixed: list[str] = []
+    for affected in data.get("affected") or []:
+        if not isinstance(affected, dict):
+            continue
+        if (affected.get("package") or {}).get("name") != pkg_name:
+            continue
+        for rng in affected.get("ranges") or []:
+            if not isinstance(rng, dict):
+                continue
+            for ev in rng.get("events") or []:
+                if isinstance(ev, dict) and ev.get("fixed"):
+                    val = str(ev["fixed"])
+                    if val not in fixed:
+                        fixed.append(val)
+    return {
+        "id": vid,
+        "severity": severity,
+        "cve": ", ".join(cves),
+        "summary": summary,
+        "fixed": ", ".join(fixed),
+    }
+
+
+def check_repo_sbom_osv(repo: str) -> dict:
+    status, data = gh_api(f"repos/{OWNER}/{repo}/dependency-graph/sbom")
+    if status != 200 or not isinstance(data, dict):
+        return {"repo": repo, "status": "UNREACHABLE", "pkg_count": 0, "vulns": []}
+
+    pkgs: set[tuple[str, str]] = set()
+    for pkg in (data.get("sbom") or {}).get("packages") or []:
+        if not isinstance(pkg, dict):
+            continue
+        name = str(pkg.get("name") or "")
+        version = str(pkg.get("versionInfo") or "")
+        if not name or not version or name == "org.gradle:gradle-build-tool":
+            continue
+        for ref in pkg.get("externalRefs") or []:
+            if isinstance(ref, dict) and ref.get("referenceType") == "purl":
+                if str(ref.get("referenceLocator") or "").startswith("pkg:maven/"):
+                    pkgs.add((name, version))
+                    break
+
+    maven_pkgs = sorted(pkgs)
+    if not maven_pkgs:
+        return {"repo": repo, "status": "EMPTY", "pkg_count": 0, "vulns": []}
+
+    vulns: list[dict] = []
+    vuln_cache: dict[str, dict] = {}
+    for start in range(0, len(maven_pkgs), 500):
+        chunk = maven_pkgs[start : start + 500]
+        payload = {
+            "queries": [
+                {"package": {"ecosystem": "Maven", "name": name}, "version": version}
+                for name, version in chunk
+            ]
+        }
+        req = urllib.request.Request(
+            OSV_BATCH_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={**BASE_HEADERS, "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            return {"repo": repo, "status": "OSV_UNREACHABLE", "pkg_count": len(maven_pkgs), "vulns": []}
+
+        for (name, version), item in zip(chunk, body.get("results") or []):
+            for entry in item.get("vulns") or []:
+                vid = str(entry.get("id") or "")
+                if not vid:
+                    continue
+                detail = fetch_osv_vuln(vid, name, vuln_cache)
+                vulns.append({"package": name, "version": version, **detail})
+
+    return {
+        "repo": repo,
+        "status": "OK" if not vulns else "VULNERABLE",
+        "pkg_count": len(maven_pkgs),
+        "vulns": vulns,
+    }
+
+
 def sync_rolling_issue(repo_slug: str, actionable: list[str], report_md: str) -> None:
     if not os.environ.get("GITHUB_TOKEN"):
         return
@@ -625,9 +732,13 @@ def main() -> int:
         tasks: dict[str, tuple[str, concurrent.futures.Future]] = {}
         for key, (g, a, repo_url) in VERSION_TO_COORD.items():
             if key in all_keys:
-                tasks[f"dep:{key}"] = ("maven", pool.submit(check_maven, g, a, repo_url))
+                cur_val = sorted(all_keys[key])[0]
+                suffix = "-android" if cur_val.endswith("-android") else ("-jre" if cur_val.endswith("-jre") else "")
+                tasks[f"dep:{key}"] = ("maven", pool.submit(check_maven, g, a, repo_url, suffix))
         for g, a, repo_url in EXTRA_WATCH:
             tasks[f"extra:{g}:{a}"] = ("extra", pool.submit(check_maven, g, a, repo_url))
+        for repo, _ in ANDROID_REPOS:
+            tasks[f"sbom:{repo}"] = ("sbom", pool.submit(check_repo_sbom_osv, repo))
         tasks["gradle"] = ("scalar", pool.submit(check_gradle))
         tasks["jdk"] = ("scalar", pool.submit(check_jdk))
         tasks["mcu"] = ("scalar", pool.submit(check_mcu))
@@ -769,6 +880,23 @@ def main() -> int:
             f"| `{repo}` | `{h['head_sha'][:7]}` | {run_str} | `{'IN_SYNC' if h['tag_in_sync'] else 'OUT_OF_SYNC'}` | {apk_str} | {len(h['stale_branches'])} |"
         )
 
+    security_rows: list[str] = []
+    for repo, _ in ANDROID_REPOS:
+        sec = results[f"sbom:{repo}"][1]
+        if sec["status"] in ("UNREACHABLE", "OSV_UNREACHABLE"):
+            unreachable_deps += 1
+        elif sec["status"] == "EMPTY":
+            actionable.append(f"`{repo}` dependency graph SBOM has 0 runtime Maven packages")
+        for v in sec["vulns"]:
+            cve_part = f" ({v['cve']})" if v["cve"] else ""
+            fix_part = f" [fixed: `{v['fixed']}`]" if v["fixed"] else ""
+            actionable.append(
+                f"`{repo}` runtime vulnerability [{v['severity']}]: `{v['package']}@{v['version']}` — `{v['id']}`{cve_part} {v['summary']}{fix_part}"
+            )
+        security_rows.append(
+            f"| `{repo}` | {sec['pkg_count']} | {len(sec['vulns'])} | `{sec['status']}` |"
+        )
+
     watch_rows = []
     for g, a, _ in EXTRA_WATCH:
         latest_any, latest_stable = results[f"extra:{g}:{a}"][1]
@@ -784,6 +912,12 @@ def main() -> int:
         "| Repo | HEAD | Latest Release Run | Tag Sync | APK | Stale Branches |",
         "| --- | --- | --- | --- | --- | ---: |",
         *health_rows,
+        "",
+        "### Runtime Security (SBOM + OSV)",
+        "",
+        "| Repo | Runtime Maven Pkgs | Vulnerabilities | Status |",
+        "| --- | ---: | ---: | --- |",
+        *security_rows,
         "",
         "### Cross-Repo Parity",
         "",
