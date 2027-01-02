@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import concurrent.futures
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -232,14 +233,40 @@ def check_mcu() -> str | None:
 def check_action(action: str) -> tuple[str, str | None]:
     slug = "/".join(action.split("@", 1)[0].split("/")[:2])
     data = fetch_json(f"https://api.github.com/repos/{slug}/releases/latest")
-    if isinstance(data, dict) and data.get("tag_name"):
-        return action, str(data["tag_name"])
-    tags = fetch_json(f"https://api.github.com/repos/{slug}/tags?per_page=10")
+    if isinstance(data, dict):
+        tag = str(data.get("tag_name") or "")
+        if re.match(r"^v\d+(?:\.\d+)*$", tag):
+            return action, tag
+    tags = fetch_json(f"https://api.github.com/repos/{slug}/tags?per_page=30")
     if isinstance(tags, list) and tags:
-        major = [str(t["name"]) for t in tags if re.match(r"^v\d+$", str(t.get("name", "")))]
-        if major:
-            return action, max(major, key=version_key)
+        vtags = [str(t["name"]) for t in tags if re.match(r"^v\d+(?:\.\d+)*$", str(t.get("name", "")))]
+        if vtags:
+            return action, max(vtags, key=version_key)
     return action, None
+
+
+def check_ffmpeg_branch_head(branch: str) -> tuple[str | None, str | None]:
+    _, data = gh_api(f"repos/FFmpeg/FFmpeg/commits/{branch}")
+    if isinstance(data, dict) and data.get("sha"):
+        date = (data.get("commit") or {}).get("committer", {}).get("date")
+        return str(data["sha"])[:12], str(date) if date else None
+    return None, None
+
+
+def check_codeql_support() -> dict[str, str]:
+    info: dict[str, str] = {"java_max": "", "kotlin_max": "", "issue_23167": ""}
+    html = fetch_text("https://codeql.github.com/docs/codeql-overview/supported-languages-and-frameworks/")
+    if html:
+        jm = re.search(r"Java\s+\d+\s+to\s+(\d+)", html)
+        if jm:
+            info["java_max"] = jm.group(1)
+        km = re.search(r"Kotlin\s+[\d.]+\s+to\s+([0-9.]+)", html)
+        if km:
+            info["kotlin_max"] = km.group(1)
+    _, issue = gh_api("repos/github/codeql/issues/23167")
+    if isinstance(issue, dict) and issue.get("state"):
+        info["issue_23167"] = str(issue["state"])
+    return info
 
 
 def check_ffmpeg_releases() -> list[str]:
@@ -400,11 +427,13 @@ def check_repo_health(repo: str) -> dict:
     apk_name = f"{repo}.apk"
     apk_mb = None
     apk_http = 0
+    apk_updated_at = None
     if isinstance(rel, dict):
         for asset in rel.get("assets", []):
             if asset.get("name") == apk_name:
                 apk_mb = asset["size"] / (1024 * 1024)
                 apk_http = check_url_status(asset["browser_download_url"])
+                apk_updated_at = asset.get("updated_at")
                 break
 
     return {
@@ -416,6 +445,7 @@ def check_repo_health(repo: str) -> dict:
         "latest_run": latest_run,
         "apk_mb": apk_mb,
         "apk_http": apk_http,
+        "apk_updated_at": apk_updated_at,
         "stale_branches": stale_branches,
     }
 
@@ -499,6 +529,7 @@ def main() -> int:
         ".github/scripts/audit-screenshots.py": {},
         ".github/scripts/verify-apk.py": {},
         ".github/scripts/sdk-rev.py": {},
+        ".github/workflows/codeql.yml": {},
     }
     agents_hashes: dict[str, str] = {}
     actionable: list[str] = []
@@ -521,6 +552,7 @@ def main() -> int:
                 (".github/scripts/audit-screenshots.py", ".github/scripts/audit-screenshots.py"),
                 (".github/scripts/verify-apk.py", ".github/scripts/verify-apk.py"),
                 (".github/scripts/sdk-rev.py", ".github/scripts/sdk-rev.py"),
+                (".github/workflows/codeql.yml", ".github/workflows/codeql.yml"),
             ):
                 f_repo_files[(repo, key)] = pool.submit(fetch_raw, repo, path)
         f_monitor_yml = pool.submit(fetch_raw, "AppUpdater", ".github/workflows/monitor.yml")
@@ -551,8 +583,10 @@ def main() -> int:
                 gmd_sdk = sm.group(1)
 
             rel_raw = f_repo_files[(repo, "release_yml")].result() or ""
-            for act in re.findall(r"uses:\s*([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)?@[A-Za-z0-9_.\-]+)", rel_raw):
-                actions.add(act)
+            codeql_raw = f_repo_files[(repo, ".github/workflows/codeql.yml")].result() or ""
+            for wf_raw in (rel_raw, codeql_raw):
+                for act in re.findall(r"uses:\s*([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)?@[A-Za-z0-9_.\-]+)", wf_raw):
+                    actions.add(act)
             tm = re.search(r"system-images;android-\d+(?:\.\d+)?;google-tv-ps16k;x86_64", rel_raw)
             if tm:
                 tv_image_pkg = tm.group(0)
@@ -585,6 +619,7 @@ def main() -> int:
         return 1
 
     media3_cur = versions_by_repo.get("VideoPlayer", {}).get("media3", "")
+    cur_ff = vp_env.get("FFMPEG_BRANCH", "")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
         tasks: dict[str, tuple[str, concurrent.futures.Future]] = {}
@@ -599,6 +634,9 @@ def main() -> int:
         for act in sorted(actions):
             tasks[f"act:{act}"] = ("action", pool.submit(check_action, act))
         tasks["ffmpeg_branches"] = ("list", pool.submit(check_ffmpeg_releases))
+        if cur_ff:
+            tasks["ffmpeg_head"] = ("tuple", pool.submit(check_ffmpeg_branch_head, cur_ff))
+        tasks["codeql_support"] = ("dict", pool.submit(check_codeql_support))
         tasks["sdk_repo"] = ("dict", pool.submit(parse_sdk_repo))
         tasks["gmd_images"] = ("dict", pool.submit(parse_sys_images, GOOGLE_APIS_XML, r"^system-images;android-\d+(?:\.\d+)?;google_apis_ps16k;x86_64$"))
         tasks["tv_images"] = ("dict", pool.submit(parse_sys_images, GOOGLE_TV_XML, r"^system-images;android-\d+(?:\.\d+)?;google-tv-ps16k;x86_64$"))
@@ -620,15 +658,19 @@ def main() -> int:
 
     for sc, hashes in shared_scripts.items():
         if len(set(hashes.values())) > 1 or len(hashes) != len(ANDROID_REPOS):
-            actionable.append(f"Cross-repo CI script drift for `{sc}`: {hashes}")
+            actionable.append(f"Cross-repo CI file drift for `{sc}`: {hashes}")
 
     dep_rows: list[str] = []
+    unreachable_deps = 0
     for key in sorted(all_keys):
         cur = sorted(all_keys[key])[0]
         m_res = results.get(f"dep:{key}", (None, (None, None)))[1]
         latest_any, latest_stable = m_res if m_res else (None, None)
         status = "OK"
-        if latest_stable and version_key(latest_stable) > version_key(cur):
+        if not latest_any and not latest_stable:
+            status = "UNREACHABLE"
+            unreachable_deps += 1
+        elif latest_stable and version_key(latest_stable) > version_key(cur):
             status = "UPDATE"
             actionable.append(f"Stable update available: `{key}` `{cur}` -> `{latest_stable}`")
         dep_rows.append(f"| `{key}` | `{cur}` | `{latest_stable or '-'}` | `{latest_any or '-'}` | {status} |")
@@ -669,9 +711,34 @@ def main() -> int:
 
     ff_branches = results["ffmpeg_branches"][1]
     latest_ff = ff_branches[-1] if isinstance(ff_branches, list) and ff_branches else None
-    cur_ff = vp_env.get("FFMPEG_BRANCH", "")
     if latest_ff and cur_ff and version_key(latest_ff.split("/", 1)[1]) > version_key(cur_ff.split("/", 1)[1]):
         actionable.append(f"`VideoPlayer` FFmpeg branch `{cur_ff}` -> `{latest_ff}`")
+
+    ff_head_sha, ff_head_date = results.get("ffmpeg_head", (None, (None, None)))[1]
+    vp_apk_updated = health_by_repo["VideoPlayer"].get("apk_updated_at")
+    if ff_head_date and vp_apk_updated:
+        try:
+            ff_dt = datetime.fromisoformat(ff_head_date.replace("Z", "+00:00"))
+            apk_dt = datetime.fromisoformat(vp_apk_updated.replace("Z", "+00:00"))
+            if ff_dt > apk_dt + timedelta(hours=2):
+                actionable.append(
+                    f"`VideoPlayer` FFmpeg `{cur_ff}` has newer upstream commit `{ff_head_sha}` ({ff_head_date}) than published APK ({vp_apk_updated})"
+                )
+        except ValueError:
+            pass
+
+    codeql_info = results["codeql_support"][1]
+    cur_kotlin = sorted(all_keys.get("kotlin", {""}))[0]
+    cur_jdk = jdks.get("AppUpdater", "")
+    cq_java = codeql_info.get("java_max", "")
+    cq_kotlin = codeql_info.get("kotlin_max", "")
+    cq_issue = codeql_info.get("issue_23167", "")
+    if cq_java and cur_jdk and int(cq_java) >= int(cur_jdk):
+        kotlin_ready = (cq_kotlin and cur_kotlin and version_key(cq_kotlin) >= version_key(cur_kotlin)) or cq_issue == "closed"
+        if kotlin_ready:
+            actionable.append(
+                f"CodeQL now supports Kotlin `{cur_kotlin}` and JDK `{cur_jdk}` — enable `java-kotlin` in `.github/workflows/codeql.yml`"
+            )
 
     ndk_latest = sdk_repo.get("ndk_latest") if isinstance(sdk_repo, dict) else None
     cur_ndk = vp_env.get("NDK_VERSION", "")
@@ -706,7 +773,11 @@ def main() -> int:
     for g, a, _ in EXTRA_WATCH:
         latest_any, latest_stable = results[f"extra:{g}:{a}"][1]
         watch_rows.append(f"| `{g}:{a}` | `{latest_stable or '-'}` | `{latest_any or '-'}` |")
+    watch_rows.append(
+        f"| `CodeQL java-kotlin` | `Java <= {cq_java or '?'}, Kotlin <= {cq_kotlin or '?'}` | `github/codeql#23167 ({cq_issue or '?'})` |"
+    )
 
+    ff_head_str = f"`{ff_head_sha}` @ `{ff_head_date}`" if ff_head_sha else "offline"
     report_lines = [
         "### Release & Repo Health",
         "",
@@ -730,7 +801,7 @@ def main() -> int:
         "",
         f"- Gradle stable: `{g_latest or 'offline'}` | Corretto JDK GA: `{j_latest or 'offline'}` | Finished Android SDK: `{plat_latest or 'offline'}`",
         f"- Emulator rev: `{sdk_repo.get('emulator_rev', '-')}` | MCU npm: `{results['mcu'][1] or 'offline'}`",
-        f"- VideoPlayer: `FFMPEG_BRANCH={cur_ff}` (latest `{latest_ff or '-'}`), `NDK={cur_ndk}` (latest `{ndk_latest or '-'}`), `CMake={cur_cmake}` (latest `{cmake_latest or '-'}`), Media3 wrapper Gradle `{results.get('media3_wrapper', (None, '-'))[1] or '-'}`",
+        f"- VideoPlayer: `FFMPEG_BRANCH={cur_ff}` (latest `{latest_ff or '-'}`, HEAD {ff_head_str}), `NDK={cur_ndk}` (latest `{ndk_latest or '-'}`), `CMake={cur_cmake}` (latest `{cmake_latest or '-'}`), Media3 wrapper Gradle `{results.get('media3_wrapper', (None, '-'))[1] or '-'}`",
         "",
         "### Dependency Versions (Stable-Only + Frozen RCs)",
         "",
@@ -757,8 +828,11 @@ def main() -> int:
             fh.write(report_md + "\n")
 
     if args.sync_issue:
-        repo_slug = os.environ.get("GITHUB_REPOSITORY", f"{OWNER}/AppUpdater")
-        sync_rolling_issue(repo_slug, actionable, report_md)
+        if unreachable_deps > 0 and not actionable:
+            print(f"Skipping issue sync: {unreachable_deps} dependency registry lookup(s) unreachable.", file=sys.stderr)
+        else:
+            repo_slug = os.environ.get("GITHUB_REPOSITORY", f"{OWNER}/AppUpdater")
+            sync_rolling_issue(repo_slug, actionable, report_md)
 
     print(f"Actionable items: {len(actionable)}")
     for item in actionable:
