@@ -29,13 +29,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -99,12 +103,16 @@ internal fun PackagesScreen(
     }
     val context = LocalContext.current
     val inputModeManager = LocalInputModeManager.current
+    val trackFocus = television || inputModeManager.inputMode == InputMode.Keyboard
     val reveal = barState?.let { rememberTopReveal(listState, it) }
     val motion = MaterialTheme.motionScheme
     val fade = motion.defaultEffectsSpec<Float>()
     val placement = motion.defaultSpatialSpec<IntOffset>()
     val loading = allFiles && packages == null
     val hasFocusableList = (!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty())
+    val listFocusState = remember { object { var focused = false } }
+    var restoreFocus by remember { mutableStateOf(false) }
+    val wasListFocused = listFocusState.focused
 
     if (television) {
         LaunchedEffect(focusContent, allFiles, packages) {
@@ -125,6 +133,21 @@ internal fun PackagesScreen(
         }
     }
 
+    LaunchedEffect(loading, hasFocusableList) {
+        if (!trackFocus) return@LaunchedEffect
+        if (loading) {
+            if (wasListFocused) restoreFocus = true
+        } else if (restoreFocus || (wasListFocused && !hasFocusableList)) {
+            restoreFocus = false
+            val target = when {
+                hasFocusableList -> focus
+                allFiles -> exitFocus ?: railFocus
+                else -> railFocus ?: exitFocus
+            }
+            target?.requestFocusSafely()
+        }
+    }
+
     val listContent: @Composable (Dp) -> Unit = { resolvedEmptyMinHeight ->
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
@@ -137,6 +160,7 @@ internal fun PackagesScreen(
                     .then(if (nestedScroll != null) Modifier.nestedScroll(nestedScroll) else Modifier)
                     .focusRequester(focus)
                     .focusRestorer()
+                    .onFocusChanged { listFocusState.focused = it.hasFocus }
             ) {
                 if (!allFiles) {
                     item(key = ALL_FILES_KEY, contentType = ALL_FILES_KEY) {
@@ -173,6 +197,7 @@ internal fun PackagesScreen(
                     itemsIndexed(packages, key = { _, file -> file.uri.toString() }, contentType = { _, _ -> PACKAGE_TYPE }) { index, file ->
                         val size = remember(context, file.size) { Formatter.formatShortFileSize(context, file.size) }
                         val isLast = index == packages.lastIndex
+                        val upRefresh = if (television && index == 0) exitFocus else null
                         SegmentedListItem(
                             onClick = { onSelect(file.uri) },
                             shapes = ListItemDefaults.segmentedShapes(index, packages.size),
@@ -180,9 +205,10 @@ internal fun PackagesScreen(
                             modifier = Modifier
                                 .then(if (index == 0 && reveal != null) reveal.modifier else Modifier)
                                 .then(
-                                    if (railFocus != null || (isLast && snackbarFocus != null)) {
+                                    if (railFocus != null || upRefresh != null || (isLast && snackbarFocus != null)) {
                                         Modifier.focusProperties {
                                             if (railFocus != null) start = railFocus
+                                            if (upRefresh != null) up = upRefresh
                                             if (isLast && snackbarAction && snackbarFocus != null) down = snackbarFocus
                                         }
                                     } else {

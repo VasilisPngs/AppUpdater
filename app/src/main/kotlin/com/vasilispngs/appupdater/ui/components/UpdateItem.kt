@@ -95,7 +95,7 @@ internal fun UpdateItem(
         else -> null
     }
     val wasFocused = cards.focused == packageName
-    LaunchedEffect(active) {
+    LaunchedEffect(active, entry) {
         if (trackCards && wasFocused) entry?.requestFocusSafely()
     }
     val cardModifier = remember(cards, packageName) {

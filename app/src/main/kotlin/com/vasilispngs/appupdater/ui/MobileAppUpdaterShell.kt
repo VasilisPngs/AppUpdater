@@ -120,8 +120,14 @@ internal fun MobileAppUpdaterShell(
         CompactMargin
     }
     val window = LocalWindow.current
-    val navigationBarScrim = WindowInsets.navigationBars.getBottom(LocalDensity.current) > 0
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val navigationBars = WindowInsets.navigationBars
+    val navigationBarScrim = navigationBars.getBottom(density) > 0 ||
+        navigationBars.getLeft(density, layoutDirection) > 0 ||
+        navigationBars.getRight(density, layoutDirection) > 0
     SideEffect(window, navigationBarScrim) { window?.isNavigationBarContrastEnforced = navigationBarScrim }
+    val packagesBackFocus = remember { FocusRequester() }
 
     val hasUpdatesContent = updates.isNotEmpty() || (uiState.loaded && uiState.problems.isNotEmpty())
     val hasPackagesContent = (!allFiles && onAllFiles != null) || (allFiles && !packages.isNullOrEmpty())
@@ -188,7 +194,13 @@ internal fun MobileAppUpdaterShell(
                                     label = stringResource(R.string.back),
                                     onClick = { onPop(screen) },
                                     modifier = Modifier
-                                        .then(if (screen == Screen.IgnoredApps) Modifier.focusRequester(ignoredBackFocus) else Modifier)
+                                        .then(
+                                            when (screen) {
+                                                Screen.IgnoredApps -> Modifier.focusRequester(ignoredBackFocus)
+                                                Screen.Packages -> Modifier.focusRequester(packagesBackFocus)
+                                                Screen.Updates, Screen.Settings -> Modifier
+                                            }
+                                        )
                                         .focusProperties {
                                             down = when (screen) {
                                                 Screen.Settings -> settingsFocus
@@ -326,6 +338,7 @@ internal fun MobileAppUpdaterShell(
                         nestedScroll = scrollBehavior?.nestedScrollConnection,
                         canScroll = canScroll,
                         focus = packagesFocus,
+                        exitFocus = packagesBackFocus,
                         contentPadding = contentPadding,
                         emptyMinHeight = emptyMinHeight,
                         allFiles = allFiles,

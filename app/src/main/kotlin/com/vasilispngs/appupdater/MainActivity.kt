@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun installFromIntent(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (intent.action != Intent.ACTION_VIEW) return
         intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }?.let(viewModel::openBundle)
     }

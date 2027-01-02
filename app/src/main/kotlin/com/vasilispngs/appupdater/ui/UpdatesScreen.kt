@@ -135,12 +135,15 @@ internal fun UpdatesScreen(
     val cards = remember(trackCards) { CardFocus() }
     val playAllFocus = remember { FocusRequester() }
     val playAllState = remember { object { var focused = false } }
+    val tryAgainState = remember { object { var focused = false } }
     val installList = remember(installs) { installs.entries.toList() }
     val freePlayUpdates = remember(updates) { updates.map { it.second }.filter { it.playUpdate?.paid == false } }
     val idleFreePlay = remember(freePlayUpdates, playInstalls) { freePlayUpdates.filter { it.packageName !in playInstalls } }
     val showPlayAll = freePlayUpdates.size >= 2
     val allActive = idleFreePlay.isEmpty()
     val playAllWasFocused = playAllState.focused
+    val showTryAgain = updates.isEmpty() && loaded && notice != null
+    val tryAgainWasFocused = tryAgainState.focused
     val showNotice = notice != null && updates.isNotEmpty()
     val hasFocusableList = updates.isNotEmpty() || (loaded && notice != null)
     val headerCount = (if (showNotice) 1 else 0) + installList.size
@@ -184,6 +187,14 @@ internal fun UpdatesScreen(
     LaunchedEffect(showPlayAll) {
         if (trackCards && !showPlayAll && playAllWasFocused) {
             val first = updates.firstOrNull()?.first?.packageName?.let(cards.entries::get)
+            if (first?.tryFocus() != true) exitFocus.requestFocusSafely()
+        }
+    }
+
+    LaunchedEffect(showTryAgain) {
+        if (trackCards && !showTryAgain && tryAgainWasFocused) {
+            val firstKey = updates.firstOrNull()?.first?.packageName
+            val first = firstKey?.let(cards.entries::get) ?: firstKey?.let { withFrameNanos { }; cards.entries[it] }
             if (first?.tryFocus() != true) exitFocus.requestFocusSafely()
         }
     }
@@ -338,6 +349,7 @@ internal fun UpdatesScreen(
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier
                                     .then(reveal?.modifier ?: Modifier)
+                                    .onFocusChanged { tryAgainState.focused = it.isFocused }
                                     .then(
                                         if (railFocus != null || snackbarFocus != null) {
                                             Modifier.focusProperties {

@@ -207,11 +207,14 @@ internal class ApkMirrorSelector(
         token.isNotEmpty() && token.all { it.isLetter() || it == '_' } && token !in NEUTRAL_TOKENS
     }
 
-    private fun isStableLink(link: String, releaseNumbers: List<String>): Boolean = link
-        .substringAfter(APKMIRROR_PATH_PREFIX, "")
-        .split('/')
-        .drop(2)
-        .all { isStableRelease(versionPart(it, releaseNumbers)) }
+    private fun isStableLink(link: String, releaseNumbers: List<String>): Boolean {
+        val normalized = apkMirrorUrl(link) ?: return false
+        return normalized
+            .substringAfter(APKMIRROR_PATH_PREFIX, "")
+            .split('/')
+            .drop(2)
+            .all { isStableRelease(versionPart(it, releaseNumbers)) }
+    }
 
     private fun versionPart(slug: String, releaseNumbers: List<String>): String {
         val tokens = slugTokens(slug)
@@ -265,5 +268,22 @@ internal class ApkMirrorSelector(
             DisplayMetrics.DENSITY_XXHIGH,
             DisplayMetrics.DENSITY_XXXHIGH
         )
+    }
+}
+
+private const val APKMIRROR_HTTPS_ORIGIN = "https://www.apkmirror.com"
+private const val APKMIRROR_HTTP_ORIGIN = "http://www.apkmirror.com"
+
+internal fun apkMirrorUrl(link: String): String? {
+    val trimmed = link.trim()
+    if (trimmed.isEmpty()) return null
+    return when {
+        trimmed.startsWith("$APKMIRROR_HTTPS_ORIGIN/", ignoreCase = true) ->
+            APKMIRROR_HTTPS_ORIGIN + trimmed.substring(APKMIRROR_HTTPS_ORIGIN.length)
+        trimmed.startsWith("$APKMIRROR_HTTP_ORIGIN/", ignoreCase = true) ->
+            APKMIRROR_HTTPS_ORIGIN + trimmed.substring(APKMIRROR_HTTP_ORIGIN.length)
+        trimmed.startsWith("/") && !trimmed.startsWith("//") -> APKMIRROR_HTTPS_ORIGIN + trimmed
+        "://" !in trimmed && !trimmed.startsWith("//") -> "$APKMIRROR_HTTPS_ORIGIN/$trimmed"
+        else -> null
     }
 }

@@ -52,6 +52,11 @@ internal fun Context.createUpdatesChannel() {
 }
 
 internal fun Context.openApp(): PendingIntent =
-    PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE
+    )
 
 internal const val UPDATES_CHANNEL = "updates"

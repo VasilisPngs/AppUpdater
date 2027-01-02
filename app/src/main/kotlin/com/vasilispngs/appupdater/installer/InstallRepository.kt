@@ -153,23 +153,24 @@ class InstallRepository(
     ): InstallEvent? {
         val packageName = update.packageName
         val event = try {
-            val approval = packageInstaller.preapprove(packageName)
-            if (approval == Preapproval.Declined) {
-                null
-            } else {
-                playInstaller.install(packageName, update.versionCode, (approval as? Preapproval.Approved)?.sessionId, onSize) { progress ->
-                    synchronized(playLock) {
-                        if (activePlayRuns[packageName] == runToken) {
-                            playStates.value = playStates.value + (packageName to PlayInstall(progress))
+            packageInstaller.withPreapproval(packageName) { approval ->
+                if (approval == Preapproval.Declined) {
+                    null
+                } else {
+                    playInstaller.install(packageName, update.versionCode, (approval as? Preapproval.Approved)?.sessionId, onSize) { progress ->
+                        synchronized(playLock) {
+                            if (activePlayRuns[packageName] == runToken) {
+                                playStates.value = playStates.value + (packageName to PlayInstall(progress))
+                            }
                         }
-                    }
-                    onProgress(progress)
-                }.fold(
-                    onSuccess = {
-                        if (update.latest) InstallEvent.Finished(update.appName) else InstallEvent.FinishedFromPlay(update.appName, update.versionName)
-                    },
-                    onFailure = { InstallEvent.Failed(it.playUpdateFailure()) }
-                )
+                        onProgress(progress)
+                    }.fold(
+                        onSuccess = {
+                            if (update.latest) InstallEvent.Finished(update.appName) else InstallEvent.FinishedFromPlay(update.appName, update.versionName)
+                        },
+                        onFailure = { InstallEvent.Failed(it.playUpdateFailure()) }
+                    )
+                }
             }
         } catch (exception: CancellationException) {
             synchronized(playLock) {

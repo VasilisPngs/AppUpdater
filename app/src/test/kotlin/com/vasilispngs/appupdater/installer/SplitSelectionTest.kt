@@ -153,6 +153,33 @@ class SplitSelectionTest {
         )
     }
 
+    @Test
+    @Config(qualifiers = "el-rGR-xxhdpi")
+    fun `selects density and language splits independently per module`() {
+        assertEquals(
+            listOf(
+                "base.apk",
+                "feature.apk",
+                "split_config.xxhdpi.apk",
+                "feature.config.xhdpi.apk",
+                "split_config.el.apk",
+                "feature.config.en.apk"
+            ),
+            select(
+                "base.apk",
+                "split_config.xhdpi.apk",
+                "split_config.xxhdpi.apk",
+                "split_config.el.apk",
+                "split_config.en.apk",
+                "feature.apk",
+                "feature.config.hdpi.apk",
+                "feature.config.xhdpi.apk",
+                "feature.config.en.apk",
+                "feature.config.de.apk"
+            )
+        )
+    }
+
     private fun select(vararg names: String): List<String> =
         installer.selectSplits(names.map(::ZipEntry)).map(ZipEntry::getName)
 }

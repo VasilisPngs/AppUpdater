@@ -262,7 +262,7 @@ internal fun TvAppUpdaterShell(
                                             modifier = Modifier
                                                 .focusRequester(refreshFocus)
                                                 .focusProperties {
-                                                    down = railItemFocus.first()
+                                                    down = activeRailFocus
                                                     end = when {
                                                         hasContentFocus -> activeContentFocus
                                                         snackbarAction -> snackbarFocus
@@ -325,6 +325,7 @@ internal fun TvAppUpdaterShell(
                                         end = when {
                                             hasContentFocus -> activeContentFocus
                                             snackbarAction -> snackbarFocus
+                                            showRefresh -> refreshFocus
                                             else -> FocusRequester.Default
                                         }
                                         if (destination.ordinal == TvDestination.entries.lastIndex && snackbarAction) {
@@ -511,7 +512,7 @@ internal fun TvAppUpdaterShell(
                         hostState = snackbarHostState,
                         actionFocus = snackbarFocus,
                         upFocus = activeUpFocus,
-                        leftFocus = activeRailFocus
+                        startFocus = activeRailFocus
                     )
                 }
             }

@@ -117,23 +117,29 @@ class BundleInstaller(
     internal fun selectSplits(entries: List<ZipEntry>): List<ZipEntry> {
         val required = mutableListOf<ZipEntry>()
         val abis = mutableMapOf<String, MutableList<ZipEntry>>()
-        val densities = mutableMapOf<String, MutableList<ZipEntry>>()
-        val languages = mutableMapOf<String, MutableList<ZipEntry>>()
+        val densitiesByModule = linkedMapOf<String, MutableMap<String, MutableList<ZipEntry>>>()
+        val languagesByModule = linkedMapOf<String, MutableMap<String, MutableList<ZipEntry>>>()
         val splitNames = entries.mapTo(HashSet()) { splitName(it.name) }
 
         entries.forEach { entry ->
-            val qualifier = configQualifier(splitName(entry.name), splitNames)
+            val config = configQualifier(splitName(entry.name), splitNames)
             when {
-                qualifier == null -> required += entry
-                qualifier in ABIS -> abis.getOrPut(qualifier, ::mutableListOf) += entry
-                qualifier in DENSITIES -> densities.getOrPut(qualifier, ::mutableListOf) += entry
-                LANGUAGE_PATTERN.matches(qualifier) && qualifier.substringBefore('_') in ISO_LANGUAGES ->
-                    languages.getOrPut(normalizeLanguage(qualifier.substringBefore('_')), ::mutableListOf) += entry
+                config == null -> required += entry
+                config.qualifier in ABIS -> abis.getOrPut(config.qualifier, ::mutableListOf) += entry
+                config.qualifier in DENSITIES -> densitiesByModule
+                    .getOrPut(config.module, ::mutableMapOf)
+                    .getOrPut(config.qualifier, ::mutableListOf) += entry
+                LANGUAGE_PATTERN.matches(config.qualifier) && config.qualifier.substringBefore('_') in ISO_LANGUAGES ->
+                    languagesByModule
+                        .getOrPut(config.module, ::mutableMapOf)
+                        .getOrPut(normalizeLanguage(config.qualifier.substringBefore('_')), ::mutableListOf) += entry
                 else -> required += entry
             }
         }
 
-        return required + pickAbi(abis) + pickDensity(densities) + pickLanguages(languages)
+        val selectedDensities = densitiesByModule.values.flatMap(::pickDensity)
+        val selectedLanguages = languagesByModule.values.flatMap(::pickLanguages)
+        return required + pickAbi(abis) + selectedDensities + selectedLanguages
     }
 
     private fun entryFileName(entryName: String): String =
@@ -148,21 +154,26 @@ class BundleInstaller(
 
     private fun splitName(entryName: String): String = entryFileName(entryName).dropLast(APK_SUFFIX.length)
 
-    private fun configQualifier(fileName: String, splitNames: Set<String>): String? {
+    private class SplitConfig(val module: String, val qualifier: String)
+
+    private fun configQualifier(fileName: String, splitNames: Set<String>): SplitConfig? {
         val module = fileName.substringBeforeLast(MODULE_CONFIG_INFIX, "")
         val hyphenModule = fileName.substringBeforeLast('-', "")
-        val qualifier = when {
-            fileName.startsWith(SPLIT_CONFIG_PREFIX) -> fileName.removePrefix(SPLIT_CONFIG_PREFIX)
-            fileName.startsWith(CONFIG_PREFIX) -> fileName.removePrefix(CONFIG_PREFIX)
-            module.isNotEmpty() && module in splitNames -> fileName.substringAfterLast(MODULE_CONFIG_INFIX)
+        val (owner, rawQualifier) = when {
+            fileName.startsWith(SPLIT_CONFIG_PREFIX) -> "" to fileName.removePrefix(SPLIT_CONFIG_PREFIX)
+            fileName.startsWith(CONFIG_PREFIX) -> "" to fileName.removePrefix(CONFIG_PREFIX)
+            module.isNotEmpty() && module in splitNames -> module to fileName.substringAfterLast(MODULE_CONFIG_INFIX)
             hyphenModule.isNotEmpty() && (hyphenModule in splitNames || "$hyphenModule-$MASTER_SPLIT" in splitNames) ->
-                fileName.substringAfterLast('-')
-            else -> hyphenatedQualifier(fileName, splitNames) ?: return null
+                hyphenModule to fileName.substringAfterLast('-')
+            else -> return hyphenatedQualifier(fileName, splitNames)
         }
-        return qualifier.lowercase(Locale.ROOT).replace('-', '_').takeIf { it != MASTER_SPLIT && it != NO_DENSITY }
+        val qualifier = rawQualifier.lowercase(Locale.ROOT).replace('-', '_')
+            .takeIf { it != MASTER_SPLIT && it != NO_DENSITY }
+            ?: return null
+        return SplitConfig(owner, qualifier)
     }
 
-    private fun hyphenatedQualifier(fileName: String, splitNames: Set<String>): String? {
+    private fun hyphenatedQualifier(fileName: String, splitNames: Set<String>): SplitConfig? {
         var dash = fileName.indexOf('-')
         while (dash > 0) {
             val prefix = fileName.substring(0, dash)
@@ -171,7 +182,7 @@ class BundleInstaller(
                 if (candidate in ABIS || candidate in DENSITIES ||
                     (REGION_LANGUAGE_PATTERN.matches(candidate) && candidate.substringBefore('_') in ISO_LANGUAGES)
                 ) {
-                    return candidate
+                    return SplitConfig(prefix, candidate)
                 }
             }
             dash = fileName.indexOf('-', dash + 1)

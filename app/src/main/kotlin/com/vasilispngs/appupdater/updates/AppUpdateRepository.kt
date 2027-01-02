@@ -275,7 +275,7 @@ class AppUpdateRepository(
                     newVersionName = mirror.versionName,
                     newVersionCode = mirror.apk.versionCode,
                     publishedAt = mirror.publishedAt,
-                    apkMirrorUrl = mirror.apk.link.toAbsoluteApkMirrorUrl(),
+                    apkMirrorUrl = apkMirrorUrl(mirror.apk.link),
                     playAvailable = play != null,
                     playUpdate = playUpdate?.let { PlayVersion(it.versionName, it.versionCode, !it.isFree) }
                 )
@@ -322,12 +322,9 @@ class AppUpdateRepository(
         }
     }
 
-    private fun String.toAbsoluteApkMirrorUrl(): String = APKMIRROR_URL + this
-
     private companion object {
         const val API_BATCH_SIZE = 100
         const val PACKAGE_SCHEME = "package"
-        const val APKMIRROR_URL = "https://www.apkmirror.com"
         const val PACKAGE_FLAGS = PackageManager.GET_SIGNING_CERTIFICATES
         const val PLAY_CONFIRMATIONS = 4
     }

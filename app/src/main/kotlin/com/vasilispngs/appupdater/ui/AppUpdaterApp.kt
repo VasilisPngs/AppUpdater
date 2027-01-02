@@ -27,6 +27,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSerializable
 import androidx.compose.runtime.setValue
@@ -55,13 +56,18 @@ import com.vasilispngs.appupdater.installer.hasSystemFilePicker
 import com.vasilispngs.appupdater.ui.components.ThemeDialog
 import com.vasilispngs.appupdater.ui.components.isTelevision
 import com.vasilispngs.appupdater.updates.ScanProblem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
+import java.io.File
 
 private const val PLAY_STORE_PACKAGE = "com.android.vending"
 private const val PLAY_LISTING_URL = "https://play.google.com/store/apps/details?id="
+private const val NOTIFICATION_ASKED_MARKER = "notification-permission-asked"
 
 @Serializable
 internal sealed interface Screen : NavKey {
@@ -91,22 +97,36 @@ fun AppUpdaterApp(
     ReportDrawnWhen { uiState.loaded }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val bundlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::installBundle)
     }
     val activity = LocalActivity.current
-    var pendingPlay by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPlay by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var pendingPlayAll by rememberSaveable { mutableStateOf(false) }
     var pendingSelfUpdate by rememberSaveable { mutableStateOf(false) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pendingPlay?.let { packageName ->
-            uiState.updates.firstOrNull { it.packageName == packageName }?.let(viewModel::updateFromPlay)
-        }
+        pendingPlay.forEach(viewModel::updateFromPlay)
         if (pendingPlayAll) viewModel.updateAllFromPlay()
         if (pendingSelfUpdate) viewModel.updateApp()
-        pendingPlay = null
+        pendingPlay = emptyList()
         pendingPlayAll = false
         pendingSelfUpdate = false
+    }
+    val runAfterNotifications: (onAsk: () -> Unit, onReady: () -> Unit) -> Unit = { onAsk, onReady ->
+        if (!needsNotificationCheck(context, activity)) {
+            onReady()
+        } else {
+            scope.launch {
+                val ask = withContext(Dispatchers.IO) { consumeNotificationPrompt(context) }
+                if (ask) {
+                    onAsk()
+                    notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    onReady()
+                }
+            }
+        }
     }
     val resources = LocalResources.current
     val noBrowser = stringResource(R.string.no_browser)
@@ -118,33 +138,27 @@ fun AppUpdaterApp(
     var transientMessage by remember { mutableStateOf<String?>(null) }
     var ignoredNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
     val updateFromPlay: (AppUpdateInfo) -> Unit = { update ->
-        when {
-            update.playUpdate?.paid == true -> {
-                val listing = PLAY_LISTING_URL + update.packageName
-                if (!openUrl(context, listing, PLAY_STORE_PACKAGE) && !openUrl(context, listing)) transientMessage = noBrowser
-            }
-            askForNotifications(context, activity) -> {
-                pendingPlay = update.packageName
-                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            else -> viewModel.updateFromPlay(update)
+        if (update.playUpdate?.paid == true) {
+            val listing = PLAY_LISTING_URL + update.packageName
+            if (!openUrl(context, listing, PLAY_STORE_PACKAGE) && !openUrl(context, listing)) transientMessage = noBrowser
+        } else {
+            runAfterNotifications(
+                { pendingPlay = (pendingPlay + update.packageName).distinct() },
+                { viewModel.updateFromPlay(update) }
+            )
         }
     }
     val updateAllFromPlay = {
-        if (askForNotifications(context, activity)) {
-            pendingPlayAll = true
-            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            viewModel.updateAllFromPlay()
-        }
+        runAfterNotifications(
+            { pendingPlayAll = true },
+            viewModel::updateAllFromPlay
+        )
     }
     val updateApp = {
-        if (askForNotifications(context, activity)) {
-            pendingSelfUpdate = true
-            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            viewModel.updateApp()
-        }
+        runAfterNotifications(
+            { pendingSelfUpdate = true },
+            viewModel::updateApp
+        )
     }
     val onPickBundle: ((() -> Unit) -> Unit)? = if (systemPicker) {
         { onUnavailable ->
@@ -491,9 +505,19 @@ internal fun displayVersion(name: String, numberFormat: String): String {
     return if (version.firstOrNull()?.isDigit() == true) numberFormat.format(version) else version
 }
 
-private fun askForNotifications(context: Context, activity: Activity?): Boolean =
+private fun needsNotificationCheck(context: Context, activity: Activity?): Boolean =
     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
         activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false
+
+private fun consumeNotificationPrompt(context: Context): Boolean {
+    val marker = File(context.noBackupFilesDir, NOTIFICATION_ASKED_MARKER)
+    if (marker.exists()) return false
+    val _ = runCatching {
+        marker.parentFile?.mkdirs()
+        marker.createNewFile()
+    }
+    return true
+}
 
 private fun openUrl(context: Context, url: String, packageName: String? = null): Boolean = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(packageName))

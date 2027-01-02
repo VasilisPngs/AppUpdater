@@ -60,8 +60,27 @@ class PackageInstallerManager(
         abort?.invoke()
     }
 
-    suspend fun preapprove(packageName: String): Preapproval = sessionLock.withLock {
-        withContext(ioDispatcher) { if (ownsUpdates(packageName)) Preapproval.Skipped else request(packageName) }
+    suspend fun <T> withPreapproval(packageName: String, block: suspend (Preapproval) -> T): T {
+        var approvedSession: Int? = null
+        return try {
+            val approval = sessionLock.withLock {
+                withContext(ioDispatcher) {
+                    if (ownsUpdates(packageName)) {
+                        Preapproval.Skipped
+                    } else {
+                        request(packageName).also {
+                            if (it is Preapproval.Approved) approvedSession = it.sessionId
+                        }
+                    }
+                }
+            }
+            val result = block(approval)
+            approvedSession = null
+            result
+        } catch (exception: Throwable) {
+            approvedSession?.let(::abandon)
+            throw exception
+        }
     }
 
     suspend fun install(
@@ -157,7 +176,7 @@ class PackageInstallerManager(
         context.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
         return try {
             installer.openSession(sessionId).use { it.requestUserPreapproval(details, statusReceiver(action, sessionId)) }
-            result.await().also { if (it == Preapproval.Skipped) abandon(sessionId) }
+            result.await().also { if (it !is Preapproval.Approved) abandon(sessionId) }
         } catch (exception: CancellationException) {
             abandon(sessionId)
             throw exception
@@ -228,7 +247,9 @@ class PackageInstallerManager(
         } catch (_: PackageManager.NameNotFoundException) {
             null
         }
-        return context.getSystemService(StorageManager::class.java).getAllocatableBytes(volume ?: StorageManager.UUID_DEFAULT) >= size
+        return runCatching {
+            context.getSystemService(StorageManager::class.java).getAllocatableBytes(volume ?: StorageManager.UUID_DEFAULT) >= size
+        }.getOrDefault(true)
     }
 
     private fun ownsUpdates(packageName: String): Boolean = try {

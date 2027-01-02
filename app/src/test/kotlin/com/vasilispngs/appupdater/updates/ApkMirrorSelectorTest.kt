@@ -406,6 +406,25 @@ class ApkMirrorSelectorTest {
         assertEquals(200L, select(complete, multiSigned)?.apk?.versionCode)
     }
 
+    @Test
+    fun `rejects blank or foreign APKMirror links and normalizes valid links`() {
+        val blank = release("2.0", apk(200, "app-2-0").copy(link = "   "))
+        val foreign = release("2.0", apk(200, "app-2-0").copy(link = "https://evil.example/apk/dev/app/release/app-2-0/"))
+        val protocolRelative = release("2.0", apk(200, "app-2-0").copy(link = "//evil.example/apk/dev/app/"))
+        val installed = installed("1.9", 190)
+
+        assertNull(select(blank, installed))
+        assertNull(select(foreign, installed))
+        assertNull(select(protocolRelative, installed))
+
+        assertEquals("https://www.apkmirror.com/apk/dev/app/", apkMirrorUrl("/apk/dev/app/"))
+        assertEquals("https://www.apkmirror.com/apk/dev/app/", apkMirrorUrl("apk/dev/app/"))
+        assertEquals("https://www.apkmirror.com/apk/dev/app/", apkMirrorUrl("http://www.apkmirror.com/apk/dev/app/"))
+        assertEquals("https://www.apkmirror.com/apk/dev/app/", apkMirrorUrl("https://www.apkmirror.com/apk/dev/app/"))
+        assertNull(apkMirrorUrl(""))
+        assertNull(apkMirrorUrl("https://evil.example/apk/dev/app/"))
+    }
+
     private fun select(release: ApkMirrorApp, installed: InstalledApp) = phone.select(release, installed, requiresTelevisionBuild = false)
 
     private fun installed(

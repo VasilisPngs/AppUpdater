@@ -249,7 +249,7 @@ class AppUpdaterViewModel(
                 is ScanStatus.Success -> status.updates
                 is ScanStatus.Error -> status.partialUpdates
             }
-            pendingAdditional.removeAll(checked)
+            pendingAdditional.removeAll(targets)
             installedAppsLock.withLock {
                 scannedPackages = scannedPackages + if (status is ScanStatus.Success) {
                     checked
@@ -287,6 +287,10 @@ class AppUpdaterViewModel(
     }
 
     fun updateFromPlay(update: AppUpdateInfo) = installs.updateFromPlay(update)
+
+    fun updateFromPlay(packageName: String) {
+        state.value.updates.firstOrNull { it.packageName == packageName }?.let(installs::updateFromPlay)
+    }
 
     fun updateAllFromPlay() {
         state.value.updates
